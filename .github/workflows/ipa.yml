@@ -263,7 +263,177 @@ jobs:
       - name: Clone YTUHD
         if: ${{ inputs.ytuhd }}
         run: git clone --quiet --depth=1 --recurse-submodules https://github.com/PoomSmart/YTUHD.git
-           
+
+      - name: Force YTUHD sideload mode
+        if: ${{ inputs.ytuhd }}
+        run: |
+          sed -i '/LIBRARIES = undirect/d' YTUHD/Makefile
+      
+          echo "===== Makefile after patch ====="
+          grep -n "undirect" YTUHD/Makefile || true
+
+      - name: Patch YTUHD Makefile
+        if: ${{ inputs.ytuhd }}
+        run: |
+          python3 <<'PY'
+          from pathlib import Path
+      
+          p = Path("YTUHD/Makefile")
+          s = p.read_text()
+      
+          s = s.replace(
+              "$(TWEAK_NAME)_LDFLAGS = $(LIBVPX_A) $(DAV1D_A)",
+              "$(TWEAK_NAME)_LDFLAGS = -force_load $(LIBVPX_A) -force_load $(DAV1D_A)"
+          )
+      
+          p.write_text(s)
+          PY
+      
+          echo "===== Patched Makefile ====="
+          grep LDFLAGS YTUHD/Makefile
+
+      - name: Create xcrun shim for YTUHD
+        if: ${{ inputs.ytuhd }}
+        run: |
+          mkdir -p .fakebin
+
+          cat > .fakebin/xcrun <<'EOF'
+          #!/bin/bash
+
+          SDK=$(find "$THEOS/sdks" -name "iPhoneOS*.sdk" | head -n1)
+          
+          case "$*" in
+            *"--show-sdk-path"*)
+              echo "$SDK"
+              ;;
+          
+            *"--show-sdk-version"*)
+              echo "16.5"
+              ;;
+          
+            *"--find clang++"*)
+              echo "clang++ -target arm64-apple-ios11.0 -fuse-ld=lld"
+              ;;
+          
+            *"--find clang"*)
+              echo "clang -target arm64-apple-ios11.0 -fuse-ld=lld"
+              ;;
+          
+            *"--find ar"*)
+              echo "/usr/bin/ar"
+              ;;
+          
+            *"--find nm"*)
+              echo "/usr/bin/nm"
+              ;;
+          
+            *"--find strip"*)
+              echo "/usr/bin/strip"
+              ;;
+          
+            *"--find as"*)
+              command -v llvm-as 2>/dev/null || command -v as
+              ;;
+          
+            *"--find ld"*)
+              command -v ld.lld 2>/dev/null || command -v lld
+              ;;
+          
+            "--sdk iphoneos clang "*)
+              shift
+              shift
+              shift
+            
+              exec clang \
+                -target arm64-apple-ios14.0 \
+                -isysroot "$SDK" \
+                -fuse-ld=lld \
+                "$@"
+              ;;
+            
+            "--sdk iphoneos clang++ "*)
+              shift
+              shift
+              shift
+            
+              exec clang++ \
+                -target arm64-apple-ios14.0 \
+                -isysroot "$SDK" \
+                -fuse-ld=lld \
+                "$@"
+              ;;              
+            *)
+              echo "Unsupported xcrun arguments: $*" >&2
+              exit 1
+              ;;
+          esac
+          EOF
+
+          chmod +x .fakebin/xcrun
+
+          echo "${{ github.workspace }}/.fakebin" >> "$GITHUB_PATH"
+
+      - name: Patch YTUHD libvpx build
+        if: ${{ inputs.ytuhd }}
+        run: |
+          sed -i 's|EXTRA_CFLAGS=.*|EXTRA_CFLAGS=""|' YTUHD/vendor/build_libvpx.sh
+          sed -i 's|sysctl -n hw.ncpu|nproc|g' YTUHD/vendor/build_libvpx.sh      
+          sed -i 's|AR="$(xcrun --sdk iphoneos --find ar)"|AR="/usr/lib/llvm-21/bin/llvm-ar"|' YTUHD/vendor/build_libvpx.sh
+          sed -i 's|NM="$(xcrun --sdk iphoneos --find nm)"|NM="/usr/lib/llvm-21/bin/llvm-nm"|' YTUHD/vendor/build_libvpx.sh
+          sed -i 's|STRIP="$(xcrun --sdk iphoneos --find strip)"|STRIP="true"|' YTUHD/vendor/build_libvpx.sh
+      
+          python3 <<'PY'
+          from pathlib import Path
+      
+          p = Path("YTUHD/vendor/build_libvpx.sh")
+          s = p.read_text()
+      
+          old = 'make -j"$(nproc)" libvpx.a'
+      
+          new = r'''
+          sed -i 's|^AR=.*|AR=/usr/lib/llvm-21/bin/llvm-ar|' libs-arm64-darwin-gcc.mk
+          sed -i 's|^ARFLAGS.*|ARFLAGS=rcs|' libs-arm64-darwin-gcc.mk
+      
+          make -j"$(nproc)" libvpx.a
+          '''
+      
+          s = s.replace(old, new)
+      
+          p.write_text(s)
+          PY
+          
+      - name: Patch YTUHD dav1d build
+        if: ${{ inputs.ytuhd }}
+        run: |
+          sed -i "s/'clang', '-arch', 'arm64'/'clang', '-target', 'arm64-apple-ios11.0'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/'clang++', '-arch', 'arm64'/'clang++', '-target', 'arm64-apple-ios11.0'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/ar     = 'ar'/ar     = '\/usr\/lib\/llvm-21\/bin\/llvm-ar'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/strip  = 'strip'/strip  = '\/usr\/lib\/llvm-21\/bin\/llvm-strip'/g" YTUHD/vendor/build_dav1d.sh
+          sed -i "s/sysctl -n hw.ncpu/nproc/g" YTUHD/vendor/build_dav1d.sh
+          
+          python3 <<'PY'
+          from pathlib import Path
+
+          p = Path("YTUHD/vendor/build_dav1d.sh")
+          s = p.read_text()
+
+          s = s.replace(
+          "c_link_args   = ['-miphoneos-version-min=$MIN_IOS']",
+          "c_link_args   = ['-miphoneos-version-min=$MIN_IOS', '-fuse-ld=lld']"
+          )
+
+          s = s.replace(
+          "cpp_link_args = ['-miphoneos-version-min=$MIN_IOS']",
+          "cpp_link_args = ['-miphoneos-version-min=$MIN_IOS', '-fuse-ld=lld']"
+          )
+
+          p.write_text(s)
+          PY
+
+          echo "===== Patched build_dav1d.sh ====="
+          grep target YTUHD/vendor/build_dav1d.sh || true
+          grep fuse-ld YTUHD/vendor/build_dav1d.sh || true         
+                
       - name: Clone Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/Return-YouTube-Dislikes.git
@@ -337,12 +507,29 @@ jobs:
       - name: Build YTUHD
         if: ${{ inputs.ytuhd }}
         run: |
+          export PATH="${{ github.workspace }}/.fakebin:$PATH"
+      
           cd YTUHD
+      
           brew install meson ninja
+      
           make libvpx dav1d
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless SIDELOAD=1
+      
+          # libvpx generates a malformed libvpx.a on Linux.
+          # libvpx_g.a is valid and links correctly.
+          if [ -f vendor/libvpx_ios/libvpx_g.a ]; then
+            cp -f vendor/libvpx_ios/libvpx_g.a vendor/libvpx_ios/libvpx.a
+            /usr/lib/llvm-21/bin/llvm-ranlib vendor/libvpx_ios/libvpx.a
+          fi
+      
+          make clean package \
+            DEBUG=0 \
+            FINALPACKAGE=1 \
+            THEOS_PACKAGE_SCHEME=rootless \
+            SIDELOAD=1
+      
           mv packages/*.deb ${{ github.workspace }}/ytuhd.deb
-
+          
       - name: Build Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
         run: |
@@ -448,6 +635,12 @@ jobs:
             icon_arg="-k custom_icon.png"
           fi
           cyan -i youtube.ipa -o YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}.ipa -uwef *.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }} $icon_arg
+
+      - name: Create stage IPA
+        run: |
+          cp \
+            "YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}.ipa" \
+            stage.ipa
 
       # The load commands injected by cyan (one per dylib) can exceed the padding of
       # YouTube's Mach-O header (code starts at 0x4000) and overwrite its code -> SIGILL at launch.
