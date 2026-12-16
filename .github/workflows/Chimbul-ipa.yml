@@ -269,13 +269,13 @@ jobs:
       - name: Clone YTUHD
         if: ${{ inputs.ytuhd }}
         run: |
-        git clone --quiet --depth=1 --recurse-submodules https://github.com/PoomSmart/YTUHD.git
+          git clone --quiet --depth=1 --recurse-submodules https://github.com/PoomSmart/YTUHD.git
 
-        if [ "${{ inputs.ytuhd_update_submodules }}" = "true" ]; then
-        echo "Updating YTUHD submodules from upstream remotes..."
-        cd YTUHD
-        git submodule update --init --recursive --remote
-        fi
+          if [ "${{ inputs.ytuhd_update_submodules }}" = "true" ]; then
+          echo "Updating YTUHD submodules from upstream remotes..."
+          cd YTUHD
+          git submodule update --init --recursive --remote
+          fi
 
       - name: Force YTUHD sideload mode
         if: ${{ inputs.ytuhd }}
