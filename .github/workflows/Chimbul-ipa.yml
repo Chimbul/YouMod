@@ -1109,6 +1109,13 @@ jobs:
           make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           mv packages/*.deb ${{ github.workspace }}/youmod.deb
 
+      # Filename only: keep YouMod's control/Headers.h version unchanged.
+      - name: Set unique IPA filename
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "IPA_NAME=YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}_build${{ github.run_number }}_attempt${{ github.run_attempt }}.ipa" >> "$GITHUB_ENV"
+
       - name: Build YouPiP
         if: ${{ inputs.youpip }}
         id: build-youpip
@@ -2271,12 +2278,12 @@ jobs:
           if [ -f custom_icon.png ]; then
             icon_arg="-k custom_icon.png"
           fi
-          cyan -i youtube.ipa -o YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}.ipa -uwef *.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }} $icon_arg
+          cyan -i youtube.ipa -o "${{ env.IPA_NAME }}" -uwef *.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }} $icon_arg
 
       - name: Create stage IPA
         run: |
           cp \
-            "YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}.ipa" \
+            "${{ env.IPA_NAME }}" \
             stage.ipa
 
       # The load commands injected by cyan (one per dylib) can exceed the padding of
@@ -2288,14 +2295,14 @@ jobs:
           python3 YouMod/tools/machohdr.py check \
             ytextracted/Payload/YouTube.app/YouTube \
             stage.ipa \
-            "YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}.ipa"
+            "${{ env.IPA_NAME }}"
 
       - name: Create a Draft Release
         uses: softprops/action-gh-release@v3
         with:
           tag_name: youmod-ipa-${{ github.run_id }}-${{ github.run_attempt }}
-          name: YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }} (${{ github.run_number }})
-          files: YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}.ipa
+          name: YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }} (Build ${{ github.run_number }}, attempt ${{ github.run_attempt }})
+          files: ${{ env.IPA_NAME }}
           draft: true
           
       - name: Job Summary - Build Complete
