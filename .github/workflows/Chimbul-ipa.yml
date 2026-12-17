@@ -445,7 +445,48 @@ jobs:
 
           echo "===== Patched build_dav1d.sh ====="
           grep target YTUHD/vendor/build_dav1d.sh || true
-          grep fuse-ld YTUHD/vendor/build_dav1d.sh || true         
+          grep fuse-ld YTUHD/vendor/build_dav1d.sh || true
+
+      - name: Prepare YTUHD vendor cache key
+        if: ${{ inputs.ytuhd }}
+        id: ytuhd-vendor-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd YTUHD
+
+          LIBVPX_COMMIT=$(git -C vendor/libvpx rev-parse HEAD)
+          DAV1D_COMMIT=$(git -C vendor/dav1d rev-parse HEAD)
+
+          echo "===== Vendor revisions ====="
+          echo "libvpx: $LIBVPX_COMMIT"
+          echo "dav1d: $DAV1D_COMMIT"
+
+          PATCH_HASH=$(
+            sha256sum \
+              vendor/build_libvpx.sh \
+              vendor/build_dav1d.sh \
+              Makefile \
+            | sha256sum \
+            | awk '{print $1}'
+          )
+
+          echo "Patch checksum: $PATCH_HASH"
+
+          CACHE_KEY="ytuhd-vendors-v2-ubuntu-llvm21-ios11-${LIBVPX_COMMIT}-${DAV1D_COMMIT}-${PATCH_HASH}"
+
+          echo "key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YTUHD vendor libraries
+        if: ${{ inputs.ytuhd }}
+        id: ytuhd-vendor-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            YTUHD/vendor/libvpx_ios/libvpx.a
+            YTUHD/vendor/dav1d_ios/libdav1d.a
+          key: ${{ steps.ytuhd-vendor-key.outputs.key }}
                 
       - name: Clone Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
@@ -519,53 +560,128 @@ jobs:
 
       - name: Build YTUHD
         if: ${{ inputs.ytuhd }}
+        id: build-ytuhd
+        shell: bash
         run: |
+          set -euo pipefail
+
           export PATH="${{ github.workspace }}/.fakebin:$PATH"
 
           cd YTUHD
 
-          brew install meson ninja
-
-          make libvpx dav1d
-
-          echo "===== Repacking libvpx as Darwin archive ====="
-
-          LIBVPX_DIR="$PWD/vendor/libvpx_ios"
           LLVM_AR="/usr/lib/llvm-21/bin/llvm-ar"
+          LLVM_NM="/usr/lib/llvm-21/bin/llvm-nm"
           LLVM_RANLIB="/usr/lib/llvm-21/bin/llvm-ranlib"
-          
-          mkdir -p "$LIBVPX_DIR/repack"
-          cd "$LIBVPX_DIR/repack"
-          
-          "$LLVM_AR" x ../libvpx_g.a
-          
-          "$LLVM_AR" --format=darwin rcs ../libvpx.a ./*.o
-          "$LLVM_RANLIB" ../libvpx.a
-          
-          cd "$LIBVPX_DIR/../.."
-          
-          echo "===== Verifying repacked archive ====="
-          file vendor/libvpx_ios/libvpx.a
-          "$LLVM_AR" t vendor/libvpx_ios/libvpx.a | head -10
+          LLVM_OBJDUMP="/usr/lib/llvm-21/bin/llvm-objdump"
 
-          echo "===== Checking libvpx archives ====="
+          LIBVPX="vendor/libvpx_ios/libvpx.a"
+          DAV1D="vendor/dav1d_ios/libdav1d.a"
 
-          for lib in vendor/libvpx_ios/libvpx.a vendor/libvpx_ios/libvpx_g.a; do
-            if [ -f "$lib" ]; then
-              echo "===== $lib ====="
-              ls -lh "$lib"
-              file "$lib"
-              /usr/lib/llvm-21/bin/llvm-ar t "$lib" | head -10 || true
-              /usr/lib/llvm-21/bin/llvm-nm --defined-only "$lib" \
-                | grep 'vpx_codec_dec_init_ver' | head -5 || true
+          validate_archive() {
+            local archive="$1"
+            local required_symbol="$2"
+            local require_darwin="$3"
+
+            echo "===== Validating $archive ====="
+
+            if [ ! -s "$archive" ]; then
+              echo "Missing or empty archive"
+              return 1
             fi
-          done
 
-          echo "===== Checking archive architecture ====="
+            if ! "$LLVM_AR" t "$archive" >/dev/null 2>&1; then
+              echo "Invalid archive structure"
+              return 1
+            fi
 
-          /usr/lib/llvm-21/bin/llvm-objdump \
-            --archive-headers \
-            vendor/libvpx_ios/libvpx.a || true
+            if [ "$require_darwin" = true ]; then
+              if ! python3 - "$archive" <<'PY'
+          import sys
+
+          with open(sys.argv[1], "rb") as f:
+              header = f.read(16)
+
+          if not header.startswith(b"!<arch>\n"):
+              sys.exit(1)
+
+          if header[8:16].startswith(b"//"):
+              sys.exit(1)
+          PY
+              then
+                echo "Archive is not Darwin-compatible"
+                return 1
+              fi
+            fi
+
+            local headers
+            if ! headers=$("$LLVM_OBJDUMP" --archive-headers "$archive" 2>&1); then
+              echo "Cannot inspect archive architecture"
+              return 1
+            fi
+
+            local members
+            local arm64_members
+
+            members=$(printf '%s\n' "$headers" | grep -c 'file format' || true)
+            arm64_members=$(printf '%s\n' "$headers" | grep -c 'file format mach-o arm64' || true)
+
+            echo "Members: $members"
+            echo "Mach-O ARM64 members: $arm64_members"
+
+            if [ "$members" -eq 0 ] || [ "$members" -ne "$arm64_members" ]; then
+              echo "Incompatible architecture detected"
+              return 1
+            fi
+
+            if ! "$LLVM_NM" --defined-only "$archive" |
+                 grep -F "$required_symbol" >/dev/null; then
+              echo "Missing symbol: $required_symbol"
+              return 1
+            fi
+
+            echo "Archive validation passed"
+          }
+
+          VALID_CACHE=true
+
+          if ! validate_archive "$LIBVPX" "_vpx_codec_dec_init_ver" true; then
+            VALID_CACHE=false
+          fi
+
+          if ! validate_archive "$DAV1D" "_dav1d_open" false; then
+            VALID_CACHE=false
+          fi
+
+          if [ "$VALID_CACHE" = true ]; then
+            echo "===== Using cached YTUHD libraries ====="
+          else
+            echo "===== Building YTUHD vendor libraries ====="
+
+            brew install meson ninja
+
+            make libvpx dav1d
+
+            echo "===== Repacking libvpx as Darwin archive ====="
+
+            LIBVPX_DIR="$PWD/vendor/libvpx_ios"
+
+            mkdir -p "$LIBVPX_DIR/repack"
+            cd "$LIBVPX_DIR/repack"
+
+            "$LLVM_AR" x ../libvpx_g.a
+
+            rm -f ../libvpx.a
+
+            "$LLVM_AR" --format=darwin rcs ../libvpx.a ./*.o
+            "$LLVM_RANLIB" ../libvpx.a
+
+            cd "$LIBVPX_DIR/../.."
+
+            echo "===== Validating newly built libraries ====="
+
+            validate_archive "$LIBVPX" "_vpx_codec_dec_init_ver" true
+            validate_archive "$DAV1D" "_dav1d_open" false
+          fi
 
           echo "===== Building YTUHD package ====="
 
@@ -575,7 +691,18 @@ jobs:
             THEOS_PACKAGE_SCHEME=rootless \
             SIDELOAD=1
 
-          mv packages/*.deb ${{ github.workspace }}/ytuhd.deb
+          mv packages/*.deb "${{ github.workspace }}/ytuhd.deb"
+
+          echo "vendor-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save YTUHD vendor libraries
+        if: ${{ inputs.ytuhd && success() && steps.ytuhd-vendor-cache.outputs.cache-hit != 'true' && steps.build-ytuhd.outputs.vendor-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            YTUHD/vendor/libvpx_ios/libvpx.a
+            YTUHD/vendor/dav1d_ios/libdav1d.a
+          key: ${{ steps.ytuhd-vendor-key.outputs.key }}
           
       - name: Build Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
