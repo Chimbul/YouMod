@@ -521,26 +521,40 @@ jobs:
         if: ${{ inputs.ytuhd }}
         run: |
           export PATH="${{ github.workspace }}/.fakebin:$PATH"
-      
+
           cd YTUHD
-      
+
           brew install meson ninja
-      
+
           make libvpx dav1d
-      
-          # libvpx generates a malformed libvpx.a on Linux.
-          # libvpx_g.a is valid and links correctly.
-          if [ -f vendor/libvpx_ios/libvpx_g.a ]; then
-            cp -f vendor/libvpx_ios/libvpx_g.a vendor/libvpx_ios/libvpx.a
-            /usr/lib/llvm-21/bin/llvm-ranlib vendor/libvpx_ios/libvpx.a
-          fi
-      
+
+          echo "===== Checking libvpx archives ====="
+
+          for lib in vendor/libvpx_ios/libvpx.a vendor/libvpx_ios/libvpx_g.a; do
+            if [ -f "$lib" ]; then
+              echo "===== $lib ====="
+              ls -lh "$lib"
+              file "$lib"
+              /usr/lib/llvm-21/bin/llvm-ar t "$lib" | head -10 || true
+              /usr/lib/llvm-21/bin/llvm-nm --defined-only "$lib" \
+                | grep 'vpx_codec_dec_init_ver' | head -5 || true
+            fi
+          done
+
+          echo "===== Checking archive architecture ====="
+
+          /usr/lib/llvm-21/bin/llvm-objdump \
+            --archive-headers \
+            vendor/libvpx_ios/libvpx.a || true
+
+          echo "===== Building YTUHD package ====="
+
           make clean package \
             DEBUG=0 \
             FINALPACKAGE=1 \
             THEOS_PACKAGE_SCHEME=rootless \
             SIDELOAD=1
-      
+
           mv packages/*.deb ${{ github.workspace }}/ytuhd.deb
           
       - name: Build Return-YouTube-Dislikes
