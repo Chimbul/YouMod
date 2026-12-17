@@ -528,6 +528,26 @@ jobs:
 
           make libvpx dav1d
 
+          echo "===== Repacking libvpx as Darwin archive ====="
+
+          LIBVPX_DIR="$PWD/vendor/libvpx_ios"
+          LLVM_AR="/usr/lib/llvm-21/bin/llvm-ar"
+          LLVM_RANLIB="/usr/lib/llvm-21/bin/llvm-ranlib"
+          
+          mkdir -p "$LIBVPX_DIR/repack"
+          cd "$LIBVPX_DIR/repack"
+          
+          "$LLVM_AR" x ../libvpx_g.a
+          
+          "$LLVM_AR" --format=darwin rcs ../libvpx.a ./*.o
+          "$LLVM_RANLIB" ../libvpx.a
+          
+          cd "$LIBVPX_DIR/../.."
+          
+          echo "===== Verifying repacked archive ====="
+          file vendor/libvpx_ios/libvpx.a
+          "$LLVM_AR" t vendor/libvpx_ios/libvpx.a | head -10
+
           echo "===== Checking libvpx archives ====="
 
           for lib in vendor/libvpx_ios/libvpx.a vendor/libvpx_ios/libvpx_g.a; do
