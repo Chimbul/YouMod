@@ -478,8 +478,86 @@ jobs:
 
           echo "key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
 
-      - name: Restore YTUHD vendor libraries
+      - name: Prepare YTUHD package cache key
         if: ${{ inputs.ytuhd }}
+        id: ytuhd-package-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YTUHD_COMMIT=$(git -C YTUHD rev-parse HEAD)
+          LIBVPX_COMMIT=$(git -C YTUHD/vendor/libvpx rev-parse HEAD)
+          DAV1D_COMMIT=$(git -C YTUHD/vendor/dav1d rev-parse HEAD)
+
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          YTVO_COMMIT=$(git -C YTVideoOverlay rev-parse HEAD)
+
+          PATCH_HASH=$(
+            sha256sum \
+              YTUHD/Makefile \
+              YTUHD/vendor/build_libvpx.sh \
+              YTUHD/vendor/build_dav1d.sh \
+            | sha256sum \
+            | awk '{print $1}'
+          )
+
+          KEY="ytuhd-deb-v1-ubuntu-sdk16.5-rootless-sideload-llvm21-${THEOS_COMMIT}-${YTUHD_COMMIT}-${LIBVPX_COMMIT}-${DAV1D_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}-${YTVO_COMMIT}-${PATCH_HASH}"
+
+          echo "YTUHD commit: $YTUHD_COMMIT"
+          echo "libvpx commit: $LIBVPX_COMMIT"
+          echo "dav1d commit: $DAV1D_COMMIT"
+          echo "Patch checksum: $PATCH_HASH"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YTUHD package
+        if: ${{ inputs.ytuhd }}
+        id: ytuhd-package-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ytuhd.deb
+          key: ${{ steps.ytuhd-package-key.outputs.key }}
+
+      - name: Validate cached YTUHD package
+        if: ${{ inputs.ytuhd }}
+        id: validate-ytuhd-package
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VALID=false
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' YTUHD/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine YTUHD package identifier"
+            exit 1
+          fi
+
+          if [ -s ytuhd.deb ]; then
+            echo "===== Checking cached YTUHD package ====="
+
+            if dpkg-deb --info ytuhd.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ytuhd.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID=true
+                echo "===== Using cached YTUHD package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YTUHD package is invalid"
+            fi
+          fi
+
+          echo "valid=$VALID" >> "$GITHUB_OUTPUT"
+                
+      - name: Restore YTUHD vendor libraries
+        if: ${{ inputs.ytuhd && steps.validate-ytuhd-package.outputs.valid != 'true' }}
         id: ytuhd-vendor-cache
         uses: actions/cache/restore@v4
         with:
@@ -487,62 +565,472 @@ jobs:
             YTUHD/vendor/libvpx_ios/libvpx.a
             YTUHD/vendor/dav1d_ios/libdav1d.a
           key: ${{ steps.ytuhd-vendor-key.outputs.key }}
-                
+
       - name: Clone Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/Return-YouTube-Dislikes.git
 
+      - name: Prepare RYD cache key
+        if: ${{ inputs.ryd }}
+        id: ryd-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          RYD_COMMIT=$(git -C Return-YouTube-Dislikes rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ryd-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${RYD_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "RYD commit: $RYD_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore RYD package
+        if: ${{ inputs.ryd }}
+        id: ryd-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ryd.deb
+          key: ${{ steps.ryd-key.outputs.key }}
+          
       - name: Clone YouGroupSettings
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/YouGroupSettings.git
+
+      - name: Prepare YouGroupSettings cache key
+        id: ygs-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YGS_COMMIT=$(git -C YouGroupSettings rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ygs-deb-v1-ubuntu-sdk16.5-rootless-${THEOS_COMMIT}-${YGS_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "YouGroupSettings commit: $YGS_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YouGroupSettings package
+        id: ygs-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ygs.deb
+          key: ${{ steps.ygs-key.outputs.key }}
            
       - name: Clone YTVideoOverlay
         if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/YTVideoOverlay.git
+
+      - name: Prepare YTVideoOverlay cache key
+        if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
+        id: ytvo-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YTVO_COMMIT=$(git -C YTVideoOverlay rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ytvo-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${YTVO_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "YTVideoOverlay commit: $YTVO_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YTVideoOverlay package
+        if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
+        id: ytvo-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ytvo.deb
+          key: ${{ steps.ytvo-key.outputs.key }}
+          
+      - name: Prepare YouPiP cache key
+        if: ${{ inputs.youpip }}
+        id: youpip-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YOUPIP_COMMIT=$(git -C YouPiP rev-parse HEAD)
+          OVERLAY_COMMIT=$(git -C YTVideoOverlay rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          echo "YouPiP: $YOUPIP_COMMIT"
+          echo "YTVideoOverlay: $OVERLAY_COMMIT"
+
+          KEY="youpip-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${YOUPIP_COMMIT}-${OVERLAY_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YouPiP package
+        if: ${{ inputs.youpip }}
+        id: youpip-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: youpip.deb
+          key: ${{ steps.youpip-key.outputs.key }}
           
       - name: Clone YTABConfig
         if: ${{ inputs.abconfig }}
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/YTABConfig.git
 
+      - name: Prepare YTABConfig cache key
+        if: ${{ inputs.abconfig }}
+        id: ytabconfig-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YTAB_COMMIT=$(git -C YTABConfig rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ytabconfig-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${YTAB_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "YTABConfig commit: $YTAB_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YTABConfig package
+        if: ${{ inputs.abconfig }}
+        id: ytabconfig-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ytabconfig.deb
+          key: ${{ steps.ytabconfig-key.outputs.key }}
+          
       - name: Clone UncappedAVPlayer
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/UncappedAVPlayer.git
 
+      - name: Prepare UncappedAVPlayer cache key
+        id: uncap-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          UNCAP_COMMIT=$(git -C UncappedAVPlayer rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="uncap-deb-v1-ubuntu-sdk16.5-arm64-${THEOS_COMMIT}-${UNCAP_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "UncappedAVPlayer commit: $UNCAP_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore UncappedAVPlayer package
+        id: uncap-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: uncapavplayer.deb
+          key: ${{ steps.uncap-key.outputs.key }}
+          
       - name: Clone DontEatMyContent
         if: ${{ inputs.demc }}
         run: git clone --quiet --depth=1 https://github.com/therealFoxster/DontEatMyContent.git
 
+      - name: Prepare DontEatMyContent cache key
+        if: ${{ inputs.demc }}
+        id: demc-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          DEMC_COMMIT=$(git -C DontEatMyContent rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          PATCH_HASH=$(
+            sed 's/-fobjc-arc/-fobjc-arc -fcommon/' DontEatMyContent/Makefile \
+            | sha256sum \
+            | awk '{print $1}'
+          )
+
+          KEY="demc-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${DEMC_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}-${PATCH_HASH}"
+
+          echo "DEMC commit: $DEMC_COMMIT"
+          echo "Makefile patch checksum: $PATCH_HASH"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore DontEatMyContent package
+        if: ${{ inputs.demc }}
+        id: demc-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: demc.deb
+          key: ${{ steps.demc-key.outputs.key }}
+          
       - name: Clone YouSlider
         if: ${{ inputs.youslider }}
         run: |
           git clone --quiet --depth=1 https://github.com/PoomSmart/YouSlider.git
           wget --no-verbose --quiet https://github.com/Tonwalter888/Tonwalter888.github.io/raw/refs/heads/main/debs/alderis.deb
 
+      - name: Prepare YouSlider cache key
+        if: ${{ inputs.youslider }}
+        id: youslider-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YOUSLIDER_COMMIT=$(git -C YouSlider rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          ALDERIS_HASH=$(sha256sum alderis.deb | awk '{print $1}')
+
+          KEY="youslider-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${YOUSLIDER_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}-${ALDERIS_HASH}"
+
+          echo "YouSlider commit: $YOUSLIDER_COMMIT"
+          echo "Alderis checksum: $ALDERIS_HASH"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YouSlider package
+        if: ${{ inputs.youslider }}
+        id: youslider-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: youslider.deb
+          key: ${{ steps.youslider-key.outputs.key }}
+          
       - name: Clone YTweaks
         if: ${{ inputs.ytweaks }}
         run: git clone --quiet --depth=1 https://github.com/fosterbarnes/YTweaks.git
+
+      - name: Prepare YTweaks cache key
+        if: ${{ inputs.ytweaks }}
+        id: ytweaks-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YTWEAKS_COMMIT=$(git -C YTweaks rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ytweaks-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${YTWEAKS_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "YTweaks commit: $YTWEAKS_COMMIT"
+          echo "YouTubeHeader: $YT_HEADER_COMMIT"
+          echo "PSHeader: $PS_HEADER_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YTweaks package
+        if: ${{ inputs.ytweaks }}
+        id: ytweaks-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ytweaks.deb
+          key: ${{ steps.ytweaks-key.outputs.key }}
 
       - name: Clone Gonerino
         if: ${{ inputs.gonerino }}
         run: git clone --quiet --depth=1 https://github.com/castdrian/Gonerino.git
 
+      - name: Prepare Gonerino cache key
+        if: ${{ inputs.gonerino }}
+        id: gonerino-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          GONERINO_COMMIT=$(git -C Gonerino rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="gonerino-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${GONERINO_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "Gonerino commit: $GONERINO_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Gonerino package
+        if: ${{ inputs.gonerino }}
+        id: gonerino-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: gonerino.deb
+          key: ${{ steps.gonerino-key.outputs.key }}
+
       - name: Clone youtube-native-share
         if: ${{ inputs.ytshare }}
         run: git clone --quiet --depth=1 https://github.com/jkhsjdhjs/youtube-native-share.git
+
+      - name: Prepare youtube-native-share cache key
+        if: ${{ inputs.ytshare }}
+        id: ytshare-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YTSHARE_COMMIT=$(git -C youtube-native-share rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          PROTOBUF_COMMIT=$(git ls-remote https://github.com/protocolbuffers/protobuf.git HEAD | awk '{print $1}')
+          if [[ ! "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::Failed to resolve protobuf commit"
+            exit 1
+          fi
+          
+          echo "protobuf-commit=$PROTOBUF_COMMIT" >> "$GITHUB_OUTPUT"
+          
+          KEY="ytshare-deb-v1-ubuntu-sdk16.5-arm64-${THEOS_COMMIT}-${YTSHARE_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}-${PROTOBUF_COMMIT}"
+
+          echo "youtube-native-share commit: $YTSHARE_COMMIT"
+          echo "protobuf commit: $PROTOBUF_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore youtube-native-share package
+        if: ${{ inputs.ytshare }}
+        id: ytshare-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ytnativeshare.deb
+          key: ${{ steps.ytshare-key.outputs.key }}
 
       - name: Clone VolumeBoostYT
         if: ${{ inputs.volboost }}
         run: git clone --quiet --depth=1 https://github.com/VasirakCalgux/VolumeBoostYT.git
 
+      - name: Prepare VolumeBoostYT cache key
+        if: ${{ inputs.volboost }}
+        id: volboost-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          VOLBOOST_COMMIT=$(git -C VolumeBoostYT rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="volboost-deb-v1-ubuntu-sdk16.5-arm64-${THEOS_COMMIT}-${VOLBOOST_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "VolumeBoostYT commit: $VOLBOOST_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore VolumeBoostYT package
+        if: ${{ inputs.volboost }}
+        id: volboost-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: volboostyt.deb
+          key: ${{ steps.volboost-key.outputs.key }}
+
       - name: Clone YouQuality
         if: ${{ inputs.youquality }}
         run: git clone --quiet --depth=1 https://github.com/PoomSmart/YouQuality.git
+
+      - name: Prepare YouQuality cache key
+        if: ${{ inputs.youquality }}
+        id: youquality-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YOUQUALITY_COMMIT=$(git -C YouQuality rev-parse HEAD)
+          YTVO_COMMIT=$(git -C YTVideoOverlay rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="youquality-deb-v1-ubuntu-sdk16.5-rootless-${THEOS_COMMIT}-${YOUQUALITY_COMMIT}-${YTVO_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "YouQuality commit: $YOUQUALITY_COMMIT"
+          echo "YTVideoOverlay commit: $YTVO_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YouQuality package
+        if: ${{ inputs.youquality }}
+        id: youquality-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: youquality.deb
+          key: ${{ steps.youquality-key.outputs.key }}
 
       - name: Clone MinimalNav
         if: ${{ inputs.minimalnav }}
         run: git clone --quiet --depth=1 https://github.com/TributeOne/MinimalNav.git
 
+      - name: Prepare MinimalNav cache key
+        if: ${{ inputs.minimalnav }}
+        id: minimalnav-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          MINIMALNAV_COMMIT=$(git -C MinimalNav rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="minimalnav-deb-v1-ubuntu-sdk16.5-rootless-${THEOS_COMMIT}-${MINIMALNAV_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "MinimalNav commit: $MINIMALNAV_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore MinimalNav package
+        if: ${{ inputs.minimalnav }}
+        id: minimalnav-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: minimalnav.deb
+          key: ${{ steps.minimalnav-key.outputs.key }}
+
       - name: Clone IOSGridView
         if: ${{ inputs.iosgridview }}
         run: git clone --quiet --depth=1 https://github.com/TributeOne/IOSGridView.git
+
+      - name: Prepare IOSGridView cache key
+        if: ${{ inputs.iosgridview }}
+        id: iosgridview-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          IOSGRIDVIEW_COMMIT=$(git -C IOSGridView rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="iosgridview-deb-v1-ubuntu-sdk16.5-rootless-${THEOS_COMMIT}-${IOSGRIDVIEW_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "IOSGridView commit: $IOSGRIDVIEW_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore IOSGridView package
+        if: ${{ inputs.iosgridview }}
+        id: iosgridview-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: iosgridview.deb
+          key: ${{ steps.iosgridview-key.outputs.key }}
 
       - name: Build YouMod
         run: |
@@ -553,13 +1041,66 @@ jobs:
 
       - name: Build YouPiP
         if: ${{ inputs.youpip }}
+        id: build-youpip
+        shell: bash
         run: |
-          cd YouPiP
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/youpip.deb
+          set -euo pipefail
 
+          VALID_CACHE=false
+
+          if [ -s youpip.deb ]; then
+            echo "===== Checking cached YouPiP package ====="
+
+            if dpkg-deb --info youpip.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f youpip.deb Package)
+
+              if [ "$PACKAGE_NAME" = "com.ps.youpip" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YouPiP package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YouPiP package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YouPiP from source ====="
+
+            rm -f youpip.deb
+
+            cd YouPiP
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/youpip.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built package ====="
+
+            test -s youpip.deb
+            dpkg-deb --info youpip.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f youpip.deb Package)
+            test "$PACKAGE_NAME" = "com.ps.youpip"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save YouPiP package
+        if: ${{ inputs.youpip && success() && steps.youpip-cache.outputs.cache-hit != 'true' && steps.build-youpip.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: youpip.deb
+          key: ${{ steps.youpip-key.outputs.key }}
+          
       - name: Build YTUHD
-        if: ${{ inputs.ytuhd }}
+        if: ${{ inputs.ytuhd && steps.validate-ytuhd-package.outputs.valid != 'true' }}
         id: build-ytuhd
         shell: bash
         run: |
@@ -703,104 +1244,952 @@ jobs:
             YTUHD/vendor/libvpx_ios/libvpx.a
             YTUHD/vendor/dav1d_ios/libdav1d.a
           key: ${{ steps.ytuhd-vendor-key.outputs.key }}
+
+      - name: Save YTUHD package
+        if: ${{ inputs.ytuhd && success() && steps.validate-ytuhd-package.outputs.valid != 'true' && steps.ytuhd-package-cache.outputs.cache-hit != 'true' && steps.build-ytuhd.outputs.vendor-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ytuhd.deb
+          key: ${{ steps.ytuhd-package-key.outputs.key }}
           
       - name: Build Return-YouTube-Dislikes
         if: ${{ inputs.ryd }}
+        id: build-ryd
+        shell: bash
         run: |
-          cd Return-YouTube-Dislikes
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/ryd.deb
+          set -euo pipefail
 
+          VALID_CACHE=false
+
+          if [ -s ryd.deb ]; then
+            echo "===== Checking cached RYD package ====="
+
+            if dpkg-deb --info ryd.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ryd.deb Package)
+
+              if [ "$PACKAGE_NAME" = "weeb.lillie.youtubedislikesreturn" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached RYD package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached RYD package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building RYD from source ====="
+
+            rm -f ryd.deb
+
+            cd Return-YouTube-Dislikes
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/ryd.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built RYD package ====="
+
+            test -s ryd.deb
+            dpkg-deb --info ryd.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f ryd.deb Package)
+            test "$PACKAGE_NAME" = "weeb.lillie.youtubedislikesreturn"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save RYD package
+        if: ${{ inputs.ryd && success() && steps.ryd-cache.outputs.cache-hit != 'true' && steps.build-ryd.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ryd.deb
+          key: ${{ steps.ryd-key.outputs.key }}
+          
       - name: Build YouGroupSettings
+        id: build-ygs
+        shell: bash
         run: |
-          cd YouGroupSettings
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/ygs.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' YouGroupSettings/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine YouGroupSettings package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s ygs.deb ]; then
+            echo "===== Checking cached YouGroupSettings package ====="
+
+            if dpkg-deb --info ygs.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ygs.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YouGroupSettings package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YouGroupSettings package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YouGroupSettings from source ====="
+
+            rm -f ygs.deb
+
+            cd YouGroupSettings
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/ygs.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built YouGroupSettings package ====="
+
+            test -s ygs.deb
+            dpkg-deb --info ygs.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f ygs.deb Package)
+
+            if [ "$PACKAGE_NAME" != "$EXPECTED_NAME" ]; then
+              echo "::error::Unexpected YouGroupSettings package: $PACKAGE_NAME"
+              exit 1
+            fi
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save YouGroupSettings package
+        if: ${{ success() && steps.ygs-cache.outputs.cache-hit != 'true' && steps.build-ygs.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ygs.deb
+          key: ${{ steps.ygs-key.outputs.key }}
 
       - name: Build YTVideoOverlay
         if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
+        id: build-ytvo
+        shell: bash
         run: |
-          cd YTVideoOverlay
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/ytvo.deb
+          set -euo pipefail
 
+          VALID_CACHE=false
+
+          if [ -s ytvo.deb ]; then
+            echo "===== Checking cached YTVideoOverlay package ====="
+
+            if dpkg-deb --info ytvo.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ytvo.deb Package)
+
+              if [ "$PACKAGE_NAME" = "com.ps.ytvideooverlay" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YTVideoOverlay package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YTVideoOverlay package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YTVideoOverlay from source ====="
+
+            rm -f ytvo.deb
+
+            cd YTVideoOverlay
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/ytvo.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built YTVideoOverlay package ====="
+
+            test -s ytvo.deb
+            dpkg-deb --info ytvo.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f ytvo.deb Package)
+            test "$PACKAGE_NAME" = "com.ps.ytvideooverlay"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+          
+      - name: Save YTVideoOverlay package
+        if: ${{ (inputs.youpip || inputs.ytuhd || inputs.youquality) && success() && steps.ytvo-cache.outputs.cache-hit != 'true' && steps.build-ytvo.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ytvo.deb
+          key: ${{ steps.ytvo-key.outputs.key }}
+          
       - name: Build YTABConfig
         if: ${{ inputs.abconfig }}
+        id: build-ytabconfig
+        shell: bash
         run: |
-          cd YTABConfig
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/ytabconfig.deb
+          set -euo pipefail
 
+          VALID_CACHE=false
+
+          if [ -s ytabconfig.deb ]; then
+            echo "===== Checking cached YTABConfig package ====="
+
+            if dpkg-deb --info ytabconfig.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ytabconfig.deb Package)
+
+              if [ "$PACKAGE_NAME" = "com.ps.ytabconfig" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YTABConfig package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YTABConfig package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YTABConfig from source ====="
+
+            rm -f ytabconfig.deb
+
+            cd YTABConfig
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/ytabconfig.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built YTABConfig package ====="
+
+            test -s ytabconfig.deb
+            dpkg-deb --info ytabconfig.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f ytabconfig.deb Package)
+            test "$PACKAGE_NAME" = "com.ps.ytabconfig"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+          
+      - name: Save YTABConfig package
+        if: ${{ inputs.abconfig && success() && steps.ytabconfig-cache.outputs.cache-hit != 'true' && steps.build-ytabconfig.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ytabconfig.deb
+          key: ${{ steps.ytabconfig-key.outputs.key }}
+          
       - name: Build UncappedAVPlayer
+        id: build-uncap
+        shell: bash
         run: |
-          cd UncappedAVPlayer
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless ARCHS=arm64
-          mv packages/*.deb ${{ github.workspace }}/uncapavplayer.deb
+          set -euo pipefail
 
+          VALID_CACHE=false
+
+          if [ -s uncapavplayer.deb ]; then
+            echo "===== Checking cached UncappedAVPlayer package ====="
+
+            if dpkg-deb --info uncapavplayer.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f uncapavplayer.deb Package)
+              EXPECTED_NAME=$(grep '^Package:' UncappedAVPlayer/control | awk '{print $2}')
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached UncappedAVPlayer package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached UncappedAVPlayer package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building UncappedAVPlayer from source ====="
+
+            rm -f uncapavplayer.deb
+
+            cd UncappedAVPlayer
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless \
+              ARCHS=arm64
+
+            mv packages/*.deb "${{ github.workspace }}/uncapavplayer.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built package ====="
+
+            test -s uncapavplayer.deb
+            dpkg-deb --info uncapavplayer.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f uncapavplayer.deb Package)
+            EXPECTED_NAME=$(grep '^Package:' UncappedAVPlayer/control | awk '{print $2}')
+
+            test "$PACKAGE_NAME" = "$EXPECTED_NAME"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+          
+      - name: Save UncappedAVPlayer package
+        if: ${{ success() && steps.uncap-cache.outputs.cache-hit != 'true' && steps.build-uncap.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: uncapavplayer.deb
+          key: ${{ steps.uncap-key.outputs.key }}
+          
       - name: Build DontEatMyContent
         if: ${{ inputs.demc }}
+        id: build-demc
+        shell: bash
         run: |
-          cd DontEatMyContent
-          sed -i 's/-fobjc-arc/-fobjc-arc -fcommon/' Makefile
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/demc.deb
+          set -euo pipefail
 
+          VALID_CACHE=false
+
+          if [ -s demc.deb ]; then
+            echo "===== Checking cached DontEatMyContent package ====="
+
+            if dpkg-deb --info demc.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f demc.deb Package)
+
+              if [ "$PACKAGE_NAME" = "me.foxster.donteatmycontent" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached DontEatMyContent package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached DontEatMyContent package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building DontEatMyContent from source ====="
+
+            rm -f demc.deb
+
+            cd DontEatMyContent
+
+            sed -i 's/-fobjc-arc/-fobjc-arc -fcommon/' Makefile
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/demc.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built package ====="
+
+            test -s demc.deb
+            dpkg-deb --info demc.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f demc.deb Package)
+            test "$PACKAGE_NAME" = "me.foxster.donteatmycontent"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+          
+      - name: Save DontEatMyContent package
+        if: ${{ inputs.demc && success() && steps.demc-cache.outputs.cache-hit != 'true' && steps.build-demc.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: demc.deb
+          key: ${{ steps.demc-key.outputs.key }}
+          
       - name: Build YouSlider
         if: ${{ inputs.youslider }}
+        id: build-youslider
+        shell: bash
         run: |
-          cd YouSlider
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/youslider.deb
+          set -euo pipefail
+
+          VALID_CACHE=false
+
+          if [ -s youslider.deb ]; then
+            echo "===== Checking cached YouSlider package ====="
+
+            if dpkg-deb --info youslider.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f youslider.deb Package)
+
+              if [ "$PACKAGE_NAME" = "com.ps.youslider" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YouSlider package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YouSlider package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YouSlider from source ====="
+
+            rm -f youslider.deb
+
+            cd YouSlider
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/youslider.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built YouSlider package ====="
+
+            test -s youslider.deb
+            dpkg-deb --info youslider.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f youslider.deb Package)
+            test "$PACKAGE_NAME" = "com.ps.youslider"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save YouSlider package
+        if: ${{ inputs.youslider && success() && steps.youslider-cache.outputs.cache-hit != 'true' && steps.build-youslider.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: youslider.deb
+          key: ${{ steps.youslider-key.outputs.key }}         
 
       - name: Build YTweaks
         if: ${{ inputs.ytweaks }}
+        id: build-ytweaks
+        shell: bash
         run: |
-          cd YTweaks
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/ytweaks.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' YTweaks/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine YTweaks package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s ytweaks.deb ]; then
+            echo "===== Checking cached YTweaks package ====="
+
+            if dpkg-deb --info ytweaks.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ytweaks.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YTweaks package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YTweaks package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YTweaks from source ====="
+
+            rm -f ytweaks.deb
+
+            cd YTweaks
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/ytweaks.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built YTweaks package ====="
+
+            test -s ytweaks.deb
+            dpkg-deb --info ytweaks.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f ytweaks.deb Package)
+            test "$PACKAGE_NAME" = "$EXPECTED_NAME"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save YTweaks package
+        if: ${{ inputs.ytweaks && success() && steps.ytweaks-cache.outputs.cache-hit != 'true' && steps.build-ytweaks.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ytweaks.deb
+          key: ${{ steps.ytweaks-key.outputs.key }}
           
       - name: Build Gonerino
         if: ${{ inputs.gonerino }}
+        id: build-gonerino
+        shell: bash
         run: |
-          cd Gonerino
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/gonerino.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' Gonerino/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine Gonerino package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s gonerino.deb ]; then
+            echo "===== Checking cached Gonerino package ====="
+
+            if dpkg-deb --info gonerino.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f gonerino.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached Gonerino package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached Gonerino package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building Gonerino from source ====="
+
+            rm -f gonerino.deb
+
+            cd Gonerino
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/gonerino.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built Gonerino package ====="
+
+            test -s gonerino.deb
+            dpkg-deb --info gonerino.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f gonerino.deb Package)
+            test "$PACKAGE_NAME" = "$EXPECTED_NAME"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save Gonerino package
+        if: ${{ inputs.gonerino && success() && steps.gonerino-cache.outputs.cache-hit != 'true' && steps.build-gonerino.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: gonerino.deb
+          key: ${{ steps.gonerino-key.outputs.key }}
 
       - name: Build youtube-native-share
         if: ${{ inputs.ytshare }}
+        id: build-ytshare
+        shell: bash
         run: |
-          cd youtube-native-share
-          git clone --quiet --depth=1 https://github.com/protocolbuffers/protobuf.git
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless ARCHS=arm64
-          mv packages/*.deb ${{ github.workspace }}/ytnativeshare.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' youtube-native-share/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine youtube-native-share package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s ytnativeshare.deb ]; then
+            echo "===== Checking cached youtube-native-share package ====="
+
+            if dpkg-deb --info ytnativeshare.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f ytnativeshare.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached youtube-native-share package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached youtube-native-share package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building youtube-native-share from source ====="
+
+            rm -f ytnativeshare.deb
+
+            cd youtube-native-share
+
+            echo "===== Cloning pinned protobuf ====="
+            
+            PROTOBUF_COMMIT="${{ steps.ytshare-key.outputs.protobuf-commit }}"
+            
+            if [[ ! "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
+              echo "::error::Invalid protobuf commit"
+              exit 1
+            fi
+            
+            git init -q protobuf
+            git -C protobuf remote add origin https://github.com/protocolbuffers/protobuf.git
+            
+            git -C protobuf fetch --quiet --depth=1 origin "$PROTOBUF_COMMIT"
+            
+            git -C protobuf checkout --quiet --detach FETCH_HEAD
+            
+            ACTUAL_COMMIT=$(git -C protobuf rev-parse HEAD)
+            
+            if [ "$ACTUAL_COMMIT" != "$PROTOBUF_COMMIT" ]; then
+              echo "::error::Protobuf commit mismatch"
+              exit 1
+            fi
+            
+            echo "Pinned protobuf commit: $ACTUAL_COMMIT"
+            
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless \
+              ARCHS=arm64
+
+            mv packages/*.deb "${{ github.workspace }}/ytnativeshare.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built package ====="
+
+            test -s ytnativeshare.deb
+            dpkg-deb --info ytnativeshare.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f ytnativeshare.deb Package)
+            test "$PACKAGE_NAME" = "$EXPECTED_NAME"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save youtube-native-share package
+        if: ${{ inputs.ytshare && success() && steps.ytshare-cache.outputs.cache-hit != 'true' && steps.build-ytshare.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ytnativeshare.deb
+          key: ${{ steps.ytshare-key.outputs.key }}
 
       - name: Build VolumeBoostYT
         if: ${{ inputs.volboost }}
+        id: build-volboost
+        shell: bash
         run: |
-          cd VolumeBoostYT
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless ARCHS=arm64
-          mv packages/*.deb ${{ github.workspace }}/volboostyt.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' VolumeBoostYT/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine VolumeBoostYT package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s volboostyt.deb ]; then
+            echo "===== Checking cached VolumeBoostYT package ====="
+
+            if dpkg-deb --info volboostyt.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f volboostyt.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached VolumeBoostYT package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached VolumeBoostYT package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building VolumeBoostYT from source ====="
+
+            rm -f volboostyt.deb
+
+            cd VolumeBoostYT
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless \
+              ARCHS=arm64
+
+            mv packages/*.deb "${{ github.workspace }}/volboostyt.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built VolumeBoostYT package ====="
+
+            test -s volboostyt.deb
+            dpkg-deb --info volboostyt.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f volboostyt.deb Package)
+            test "$PACKAGE_NAME" = "$EXPECTED_NAME"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save VolumeBoostYT package
+        if: ${{ inputs.volboost && success() && steps.volboost-cache.outputs.cache-hit != 'true' && steps.build-volboost.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: volboostyt.deb
+          key: ${{ steps.volboost-key.outputs.key }}
 
       - name: Build YouQuality
         if: ${{ inputs.youquality }}
+        id: build-youquality
+        shell: bash
         run: |
-          cd YouQuality
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/youquality.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' YouQuality/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine YouQuality package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s youquality.deb ]; then
+            echo "===== Checking cached YouQuality package ====="
+
+            if dpkg-deb --info youquality.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f youquality.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached YouQuality package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached YouQuality package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building YouQuality from source ====="
+
+            rm -f youquality.deb
+
+            cd YouQuality
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/youquality.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built YouQuality package ====="
+
+            test -s youquality.deb
+            dpkg-deb --info youquality.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f youquality.deb Package)
+
+            if [ "$PACKAGE_NAME" != "$EXPECTED_NAME" ]; then
+              echo "::error::Unexpected YouQuality package: $PACKAGE_NAME"
+              exit 1
+            fi
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save YouQuality package
+        if: ${{ inputs.youquality && success() && steps.youquality-cache.outputs.cache-hit != 'true' && steps.build-youquality.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: youquality.deb
+          key: ${{ steps.youquality-key.outputs.key }}
 
       - name: Build MinimalNav
         if: ${{ inputs.minimalnav }}
+        id: build-minimalnav
+        shell: bash
         run: |
-          cd MinimalNav
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/minimalnav.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' MinimalNav/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine MinimalNav package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s minimalnav.deb ]; then
+            echo "===== Checking cached MinimalNav package ====="
+
+            if dpkg-deb --info minimalnav.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f minimalnav.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached MinimalNav package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached MinimalNav package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building MinimalNav from source ====="
+
+            rm -f minimalnav.deb
+
+            cd MinimalNav
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/minimalnav.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built MinimalNav package ====="
+
+            test -s minimalnav.deb
+            dpkg-deb --info minimalnav.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f minimalnav.deb Package)
+            test "$PACKAGE_NAME" = "$EXPECTED_NAME"
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save MinimalNav package
+        if: ${{ inputs.minimalnav && success() && steps.minimalnav-cache.outputs.cache-hit != 'true' && steps.build-minimalnav.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: minimalnav.deb
+          key: ${{ steps.minimalnav-key.outputs.key }}
 
       - name: Build IOSGridView
         if: ${{ inputs.iosgridview }}
+        id: build-iosgridview
+        shell: bash
         run: |
-          cd IOSGridView
-          make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
-          mv packages/*.deb ${{ github.workspace }}/iosgridview.deb
+          set -euo pipefail
+
+          EXPECTED_NAME=$(awk '/^Package:/ {print $2; exit}' IOSGridView/control)
+
+          if [ -z "$EXPECTED_NAME" ]; then
+            echo "::error::Cannot determine IOSGridView package identifier"
+            exit 1
+          fi
+
+          VALID_CACHE=false
+
+          if [ -s iosgridview.deb ]; then
+            echo "===== Checking cached IOSGridView package ====="
+
+            if dpkg-deb --info iosgridview.deb >/dev/null 2>&1; then
+              PACKAGE_NAME=$(dpkg-deb -f iosgridview.deb Package)
+
+              if [ "$PACKAGE_NAME" = "$EXPECTED_NAME" ]; then
+                VALID_CACHE=true
+                echo "===== Using cached IOSGridView package ====="
+              else
+                echo "Unexpected package: $PACKAGE_NAME"
+              fi
+            else
+              echo "Cached IOSGridView package is invalid"
+            fi
+          fi
+
+          if [ "$VALID_CACHE" != true ]; then
+            echo "===== Building IOSGridView from source ====="
+
+            rm -f iosgridview.deb
+
+            cd IOSGridView
+
+            make clean package \
+              DEBUG=0 \
+              FINALPACKAGE=1 \
+              THEOS_PACKAGE_SCHEME=rootless
+
+            mv packages/*.deb "${{ github.workspace }}/iosgridview.deb"
+
+            cd "${{ github.workspace }}"
+
+            echo "===== Validating newly built IOSGridView package ====="
+
+            test -s iosgridview.deb
+            dpkg-deb --info iosgridview.deb >/dev/null
+
+            PACKAGE_NAME=$(dpkg-deb -f iosgridview.deb Package)
+
+            if [ "$PACKAGE_NAME" != "$EXPECTED_NAME" ]; then
+              echo "::error::Unexpected IOSGridView package: $PACKAGE_NAME"
+              exit 1
+            fi
+          fi
+
+          echo "package-ready=true" >> "$GITHUB_OUTPUT"
+
+      - name: Save IOSGridView package
+        if: ${{ inputs.iosgridview && success() && steps.iosgridview-cache.outputs.cache-hit != 'true' && steps.build-iosgridview.outputs.package-ready == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: iosgridview.deb
+          key: ${{ steps.iosgridview-key.outputs.key }}
 
       - name: Inject Tweaks Into IPA
         run: |
