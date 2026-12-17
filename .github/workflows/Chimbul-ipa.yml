@@ -5,12 +5,12 @@ on:
       repo:
         description: 'Repository to build from'
         required: true
-        default: 'Tonwalter888/YouMod'
+        default: 'Chimbul/YouMod'
 
       branch:
         description: 'Branch to build from'
         required: true
-        default: 'main'
+        default: 'pre-release'
 
       ipa_url:
         description: "URL to the decrypted IPA file"
@@ -103,19 +103,19 @@ on:
         type: boolean
 
       volboost:
-        description: "Integrate VolumeBoostYT (Require iOS 16+)"
+        description: "Integrate VolumeBoostYT (Requires iOS 16+)"
         default: true
         required: false
         type: boolean
 
       minimalnav:
-        description: "Integrate MinimalNav (hides the tab bar, profile button next to search)"
+        description: "Integrate MinimalNav"
         default: false
         required: false
         type: boolean
 
       iosgridview:
-        description: "Integrate IOSGridView (two-column home feed like on iPad)"
+        description: "Integrate IOSGridView"
         default: false
         required: false
         type: boolean
@@ -126,7 +126,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build IPA with tweaks
+    name: Chimbul Build IPA with tweaks from source
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -188,10 +188,6 @@ jobs:
             exit 1
           fi
 
-      - name: Install Go
-        if: ${{ inputs.gonerino }}
-        run: brew install go
-
       # Original from YTweaks
       - name: Get tweaks commit
         run: |
@@ -199,14 +195,17 @@ jobs:
             local repo_url=$1
             git ls-remote "$repo_url" HEAD | awk '{print substr($1,1,7)}'
           }
-          echo "THEOS_COMMIT=$(get_commit_hash "https://github.com/roothide/theos")" >> $GITHUB_ENV
+          echo "THEOS_COMMIT=$(get_commit_hash "https://github.com/roothide/theos")" >> "$GITHUB_ENV"
+          SDK_COMMIT=$(git ls-remote https://github.com/Tonwalter888/iOS-16.5-SDK.git refs/heads/main | awk '{print $1}')
+          test -n "$SDK_COMMIT"
+          echo "SDK_COMMIT=$SDK_COMMIT" >> "$GITHUB_ENV"
 
       - name: Cache Theos
         id: cache-theos
         uses: actions/cache@v6
         with:
           path: theos
-          key: 16.5-SDK-${{ env.THEOS_COMMIT }}
+          key: 16.5-SDK-v2-${{ env.THEOS_COMMIT }}-${{ env.SDK_COMMIT }}
 
       - name: Setup Theos
         if: ${{ steps.cache-theos.outputs.cache-hit != 'true' }}
@@ -217,34 +216,48 @@ jobs:
           theos-sdks-branch: 'main'
             
       - name: Clone headers
+        shell: bash
         run: |
-          if [ ! -d "$THEOS/include/YouTubeHeader" ]; then
-            git clone --quiet --depth=1 https://github.com/PoomSmart/YouTubeHeader.git "$THEOS/include/YouTubeHeader"
-          else
-            cd $THEOS/include/YouTubeHeader
-            git pull --quiet --force
-            cd ${{ github.workspace }}
-          fi
-          
+          set -euo pipefail
+          sync_header() {
+            local url="$1" dir="$2"
+            if [ ! -d "$dir/.git" ]; then
+              rm -rf "$dir"
+              git clone --quiet --depth=1 "$url" "$dir"
+            else
+              git -C "$dir" fetch --quiet --depth=1 origin HEAD
+              git -C "$dir" reset --hard FETCH_HEAD
+              git -C "$dir" clean -fd
+            fi
+          }
+          sync_header https://github.com/PoomSmart/YouTubeHeader.git "$THEOS/include/YouTubeHeader"
+          sync_header https://github.com/PoomSmart/PSHeader.git "$THEOS/include/PSHeader"
           if [ "${{ inputs.demc }}" = "true" ]; then
-            rm -fr "$THEOS/include/YTHeaders"
+            rm -rf "$THEOS/include/YTHeaders"
             cp -r "$THEOS/include/YouTubeHeader" "$THEOS/include/YTHeaders"
-          fi
-          
-          if [ ! -d "$THEOS/include/PSHeader" ]; then
-            git clone --quiet --depth=1 https://github.com/PoomSmart/PSHeader.git "$THEOS/include/PSHeader"
-          else
-            cd $THEOS/include/PSHeader
-            git pull --quiet --force
-            cd ${{ github.workspace }}
           fi
 
       - name: Fix Theos od broken pipe issue
         run: sed -i 's/od -c "$i" | head/od -c "$i" 2>\/dev\/null | head/g' "$THEOS/bin/convert_xml_plist.sh"
 
+      - name: Resolve cyan source revision
+        id: cyan-revision
+        shell: bash
+        run: |
+          set -euo pipefail
+          REV=$(git ls-remote https://github.com/asdfzxcvbn/pyzule-rw.git refs/heads/main | awk '{print $1}')
+          test -n "$REV"
+          echo "rev=$REV" >> "$GITHUB_OUTPUT"
+
+      - name: Cache cyan pip downloads
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/pip
+          key: cyan-pip-v1-${{ runner.os }}-${{ steps.cyan-revision.outputs.rev }}
+
       - name: Install cyan
         run: |
-          pipx install https://github.com/asdfzxcvbn/pyzule-rw/archive/main.zip
+          pipx install "https://github.com/asdfzxcvbn/pyzule-rw/archive/${{ steps.cyan-revision.outputs.rev }}.zip"
           pipx inject cyan Pillow
 
       - name: Checkout YouMod
@@ -478,6 +491,67 @@ jobs:
 
           echo "key=$CACHE_KEY" >> "$GITHUB_OUTPUT"
 
+      - name: Clone Return-YouTube-Dislikes
+        if: ${{ inputs.ryd }}
+        run: git clone --quiet --depth=1 https://github.com/PoomSmart/Return-YouTube-Dislikes.git
+
+      - name: Prepare RYD cache key
+        if: ${{ inputs.ryd }}
+        id: ryd-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          RYD_COMMIT=$(git -C Return-YouTube-Dislikes rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ryd-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${RYD_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "RYD commit: $RYD_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore RYD package
+        if: ${{ inputs.ryd }}
+        id: ryd-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ryd.deb
+          key: ${{ steps.ryd-key.outputs.key }}
+          
+      - name: Clone YouGroupSettings
+        run: git clone --quiet --depth=1 https://github.com/PoomSmart/YouGroupSettings.git
+
+      - name: Prepare YouGroupSettings cache key
+        id: ygs-key
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          YGS_COMMIT=$(git -C YouGroupSettings rev-parse HEAD)
+          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
+          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
+
+          KEY="ygs-deb-v1-ubuntu-sdk16.5-rootless-${THEOS_COMMIT}-${YGS_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
+
+          echo "YouGroupSettings commit: $YGS_COMMIT"
+          echo "Cache key: $KEY"
+
+          echo "key=$KEY" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YouGroupSettings package
+        id: ygs-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ygs.deb
+          key: ${{ steps.ygs-key.outputs.key }}
+           
+      - name: Clone YTVideoOverlay
+        if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
+        run: git clone --quiet --depth=1 https://github.com/PoomSmart/YTVideoOverlay.git
+
       - name: Prepare YTUHD package cache key
         if: ${{ inputs.ytuhd }}
         id: ytuhd-package-key
@@ -555,7 +629,7 @@ jobs:
           fi
 
           echo "valid=$VALID" >> "$GITHUB_OUTPUT"
-                
+
       - name: Restore YTUHD vendor libraries
         if: ${{ inputs.ytuhd && steps.validate-ytuhd-package.outputs.valid != 'true' }}
         id: ytuhd-vendor-cache
@@ -565,67 +639,6 @@ jobs:
             YTUHD/vendor/libvpx_ios/libvpx.a
             YTUHD/vendor/dav1d_ios/libdav1d.a
           key: ${{ steps.ytuhd-vendor-key.outputs.key }}
-
-      - name: Clone Return-YouTube-Dislikes
-        if: ${{ inputs.ryd }}
-        run: git clone --quiet --depth=1 https://github.com/PoomSmart/Return-YouTube-Dislikes.git
-
-      - name: Prepare RYD cache key
-        if: ${{ inputs.ryd }}
-        id: ryd-key
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          RYD_COMMIT=$(git -C Return-YouTube-Dislikes rev-parse HEAD)
-          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
-          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
-
-          KEY="ryd-deb-v1-ubuntu-sdk16.5-${THEOS_COMMIT}-${RYD_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
-
-          echo "RYD commit: $RYD_COMMIT"
-          echo "Cache key: $KEY"
-
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
-
-      - name: Restore RYD package
-        if: ${{ inputs.ryd }}
-        id: ryd-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ryd.deb
-          key: ${{ steps.ryd-key.outputs.key }}
-          
-      - name: Clone YouGroupSettings
-        run: git clone --quiet --depth=1 https://github.com/PoomSmart/YouGroupSettings.git
-
-      - name: Prepare YouGroupSettings cache key
-        id: ygs-key
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          YGS_COMMIT=$(git -C YouGroupSettings rev-parse HEAD)
-          YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
-          PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
-
-          KEY="ygs-deb-v1-ubuntu-sdk16.5-rootless-${THEOS_COMMIT}-${YGS_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}"
-
-          echo "YouGroupSettings commit: $YGS_COMMIT"
-          echo "Cache key: $KEY"
-
-          echo "key=$KEY" >> "$GITHUB_OUTPUT"
-
-      - name: Restore YouGroupSettings package
-        id: ygs-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: ygs.deb
-          key: ${{ steps.ygs-key.outputs.key }}
-           
-      - name: Clone YTVideoOverlay
-        if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
-        run: git clone --quiet --depth=1 https://github.com/PoomSmart/YTVideoOverlay.git
 
       - name: Prepare YTVideoOverlay cache key
         if: ${{ inputs.youpip || inputs.ytuhd || inputs.youquality }}
@@ -776,9 +789,48 @@ jobs:
           
       - name: Clone YouSlider
         if: ${{ inputs.youslider }}
+        run: git clone --quiet --depth=1 https://github.com/PoomSmart/YouSlider.git
+
+      - name: Resolve Alderis source revision
+        if: ${{ inputs.youslider }}
+        id: alderis-key
+        shell: bash
         run: |
-          git clone --quiet --depth=1 https://github.com/PoomSmart/YouSlider.git
-          wget --no-verbose --quiet https://github.com/Tonwalter888/Tonwalter888.github.io/raw/refs/heads/main/debs/alderis.deb
+          set -euo pipefail
+          REV=$(git ls-remote https://github.com/Tonwalter888/Tonwalter888.github.io.git refs/heads/main | awk '{print $1}')
+          test -n "$REV"
+          echo "rev=$REV" >> "$GITHUB_OUTPUT"
+
+      - name: Restore Alderis dependency
+        if: ${{ inputs.youslider }}
+        id: alderis-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: alderis.deb
+          key: alderis-v1-${{ steps.alderis-key.outputs.rev }}
+
+      - name: Download Alderis on cache miss
+        if: ${{ inputs.youslider && steps.alderis-cache.outputs.cache-hit != 'true' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fLsS --retry 3 -o alderis.deb https://github.com/Tonwalter888/Tonwalter888.github.io/raw/refs/heads/main/debs/alderis.deb
+          test -s alderis.deb
+          dpkg-deb --info alderis.deb >/dev/null
+
+      - name: Validate Alderis dependency
+        if: ${{ inputs.youslider }}
+        shell: bash
+        run: |
+          test -s alderis.deb
+          dpkg-deb --info alderis.deb >/dev/null
+
+      - name: Save Alderis dependency
+        if: ${{ inputs.youslider && steps.alderis-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: alderis.deb
+          key: alderis-v1-${{ steps.alderis-key.outputs.rev }}
 
       - name: Prepare YouSlider cache key
         if: ${{ inputs.youslider }}
@@ -870,6 +922,24 @@ jobs:
         with:
           path: gonerino.deb
           key: ${{ steps.gonerino-key.outputs.key }}
+
+      - name: Validate cached Gonerino for Go setup
+        if: ${{ inputs.gonerino }}
+        id: gonerino-check
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$(awk '/^Package:/ {print $2; exit}' Gonerino/control)
+          valid=false
+          if [ -n "$expected" ] && [ -s gonerino.deb ] && dpkg-deb --info gonerino.deb >/dev/null 2>&1; then
+            actual=$(dpkg-deb -f gonerino.deb Package)
+            [ "$actual" = "$expected" ] && valid=true
+          fi
+          echo "valid=$valid" >> "$GITHUB_OUTPUT"
+
+      - name: Install Go if Gonerino rebuild is needed
+        if: ${{ inputs.gonerino && steps.gonerino-check.outputs.valid != 'true' }}
+        run: brew install go
 
       - name: Clone youtube-native-share
         if: ${{ inputs.ytshare }}
@@ -1174,8 +1244,12 @@ jobs:
               return 1
             fi
 
-            if ! "$LLVM_NM" --defined-only "$archive" |
-                 grep -F "$required_symbol" >/dev/null; then
+            local symbols
+            if ! symbols=$("$LLVM_NM" --defined-only "$archive" 2>/dev/null); then
+              echo "Cannot read archive symbols"
+              return 1
+            fi
+            if ! grep -Fq "$required_symbol" <<< "$symbols"; then
               echo "Missing symbol: $required_symbol"
               return 1
             fi
