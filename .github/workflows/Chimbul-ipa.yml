@@ -32,7 +32,7 @@ on:
 
       icon_url:
         description: "Custom App Icon URL (Optional, PNG/JPG link)"
-        default: "https://github.com/Chimbul/YouMod/blob/pre-release/Icon.png"
+        default: "https://raw.githubusercontent.com/Chimbul/YouMod/refs/heads/pre-release/Icon.png"
         required: false
         type: string
 
