@@ -2,76 +2,146 @@ name: Chimbul Cache Maintenance
 on:
   workflow_dispatch:
     inputs:
+      operation:
+        description: 'Maintenance operation'
+        type: choice
+        required: true
+        default: scan_invalid
+        options:
+          - scan_invalid
+          - delete_invalid
+          - clean_old_versions
       source_run_id:
-        description: 'Build run ID containing invalid-cache-report artifact'
-        required: true
+        description: 'Build run ID (required for invalid-cache operations)'
         type: string
+        required: false
       source_attempt:
-        description: 'Build attempt number'
-        required: true
-        default: '1'
+        description: 'Build attempt'
         type: string
+        required: false
+        default: '1'
+      target_branch:
+        description: 'Branch whose old caches should be cleaned'
+        type: string
+        required: false
+        default: pre-release
       dry_run:
-        description: 'Preview only (recommended)'
+        description: 'Preview only; leave enabled for first run'
+        type: boolean
         required: true
         default: true
-        type: boolean
       confirm_delete:
-        description: 'Type DELETE to authorize deletion when dry_run is false'
-        required: false
+        description: 'Type DELETE to authorize removal'
         type: string
+        required: false
 permissions:
   contents: read
   actions: write
+concurrency:
+  group: chimbul-cache-maintenance
+  cancel-in-progress: false
 jobs:
   cleanup:
     runs-on: ubuntu-latest
     steps:
-      - name: Download source report
+      - name: Download invalid-cache report
+        if: ${{ inputs.operation != 'clean_old_versions' }}
         uses: actions/download-artifact@v4
         with:
           name: invalid-cache-report-${{ inputs.source_run_id }}-${{ inputs.source_attempt }}
           run-id: ${{ inputs.source_run_id }}
           github-token: ${{ github.token }}
           path: report
-      - name: Verify report and clean exact cache entries
+      - name: Review and clean caches
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
           SOURCE_RUN_ID: ${{ inputs.source_run_id }}
           SOURCE_ATTEMPT: ${{ inputs.source_attempt }}
+          TARGET_BRANCH: ${{ inputs.target_branch }}
           DRY_RUN: ${{ inputs.dry_run }}
           CONFIRM_DELETE: ${{ inputs.confirm_delete }}
-        shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          import json,os,subprocess,pathlib,sys
-          def api(path, method='GET'):
-              cmd=['gh','api','-X',method,path]
-              p=subprocess.run(cmd,text=True,capture_output=True)
-              if p.returncode: raise RuntimeError(f'GitHub API {method} failed: {p.stderr}')
-              return json.loads(p.stdout) if p.stdout.strip() else {}
-          repo=os.environ['GITHUB_REPOSITORY']
-          runid=int(os.environ['SOURCE_RUN_ID'])
-          attempt=int(os.environ['SOURCE_ATTEMPT'])
-          dry=os.environ['DRY_RUN'].lower()=='true'
-          if not dry and os.environ['CONFIRM_DELETE']!='DELETE': sys.exit('Deletion requires confirm_delete=DELETE')
-          report=json.loads(pathlib.Path('report/invalid-cache-report.json').read_text())
-          run=api(f'repos/{repo}/actions/runs/{runid}')
-          expected_ref=f"refs/heads/{run['head_branch']}"
-          if (report.get('repository')!=repo or report.get('run_id')!=runid or
-              report.get('run_attempt')!=attempt or report.get('ref')!=expected_ref or
-              run.get('event')!='workflow_dispatch'):
-              sys.exit('Report provenance mismatch; refusing cleanup')
-          if report.get('schema_version')!=1: sys.exit('Unknown report schema')
-          for item in report.get('invalid_caches',[]):
-              if item.get('rebuild_successful') is not True: continue
-              key=item.get('cache_key','')
-              if not key or '/' in key or len(key)>512: continue
-              from urllib.parse import quote
-              data=api(f'repos/{repo}/actions/caches?key={quote(key,safe="")}&per_page=100')
-              matches=[c for c in data.get('actions_caches',[]) if c.get('key')==key and c.get('ref')==expected_ref]
-              for cache in matches:
-                  print(('PREVIEW' if dry else 'DELETE'),item.get('tweak'),key,cache['id'],cache['ref'])
-                  if not dry: api(f'repos/{repo}/actions/caches/{cache["id"]}','DELETE')
+          import json, os, pathlib, subprocess, sys
+          from collections import defaultdict
+          from urllib.parse import quote
+
+          repo = os.environ['GITHUB_REPOSITORY']
+          operation = os.environ['OPERATION']
+          dry = os.environ['DRY_RUN'].lower() == 'true' or operation == 'scan_invalid'
+          if not dry and os.environ['CONFIRM_DELETE'] != 'DELETE':
+              sys.exit('Deletion requires confirm_delete=DELETE')
+
+          def gh(*args):
+              result = subprocess.run(['gh', *args], capture_output=True, text=True)
+              if result.returncode:
+                  sys.exit('GitHub CLI failed: ' + result.stderr)
+              return result.stdout
+
+          def list_caches():
+              # Large cap and explicit guard: never delete based on a truncated inventory.
+              rows = json.loads(gh('cache', 'list', '--repo', repo, '--limit', '1000',
+                                   '--json', 'id,key,ref,createdAt,lastAccessedAt,sizeInBytes'))
+              if len(rows) >= 1000:
+                  sys.exit('At least 1000 caches; refusing partial-inventory cleanup')
+              return rows
+
+          candidates = []
+          if operation == 'clean_old_versions':
+              branch = os.environ['TARGET_BRANCH'].strip()
+              if not branch or branch.startswith('refs/') or '/' in branch or branch in ('.', '..'):
+                  sys.exit('Invalid target_branch')
+              ref = 'refs/heads/' + branch
+              # Only these known build-package/dependency families are eligible.
+              # Keep one most recently CREATED cache per family on this branch.
+              families = (
+                  'ytuhd-deb-', 'ytuhd-vendors-', 'ytshare-deb-', 'ytshare-protobuf-',
+                  'youpip-deb-', 'ryd-deb-', 'ygs-deb-', 'ytvo-deb-',
+                  'ytabconfig-deb-', 'uncap-deb-', 'demc-deb-', 'youslider-deb-',
+                  'ytweaks-deb-', 'gonerino-deb-', 'volboost-deb-',
+                  'youquality-deb-', 'minimalnav-deb-', 'iosgridview-deb-'
+              )
+              groups = defaultdict(list)
+              for cache in list_caches():
+                  if cache['ref'] != ref:
+                      continue
+                  family = next((f for f in families if cache['key'].startswith(f)), None)
+                  if family:
+                      groups[family].append(cache)
+              for family, group in sorted(groups.items()):
+                  group.sort(key=lambda c: (c['createdAt'], c['id']), reverse=True)
+                  newest = group[0]
+                  print('KEEP', family, newest['id'], newest['key'])
+                  for old in group[1:]:
+                      candidates.append(old)
+              print('Preserved: Theos, Cyan, Alderis, unknown families and other branches.')
+          else:
+              if not os.environ['SOURCE_RUN_ID'].isdigit() or not os.environ['SOURCE_ATTEMPT'].isdigit():
+                  sys.exit('source_run_id and source_attempt are required')
+              run_id = int(os.environ['SOURCE_RUN_ID'])
+              attempt = int(os.environ['SOURCE_ATTEMPT'])
+              report = json.loads(pathlib.Path('report/invalid-cache-report.json').read_text())
+              run = json.loads(gh('api', f'repos/{repo}/actions/runs/{run_id}'))
+              expected_ref = 'refs/heads/' + run['head_branch']
+              if (report.get('schema_version') != 1 or report.get('repository') != repo or
+                  report.get('run_id') != run_id or report.get('run_attempt') != attempt or
+                  report.get('ref') != expected_ref or run.get('event') != 'workflow_dispatch'):
+                  sys.exit('Report provenance mismatch')
+              all_caches = list_caches()
+              for entry in report.get('invalid_caches', []):
+                  if entry.get('rebuild_successful') is not True:
+                      continue
+                  key = entry.get('cache_key', '')
+                  candidates += [c for c in all_caches
+                                 if c['key'] == key and c['ref'] == expected_ref]
+
+          unique = {c['id']: c for c in candidates}
+          print('Candidates:', len(unique), '| Mode:', 'PREVIEW' if dry else 'DELETE')
+          for cache in unique.values():
+              print('PREVIEW' if dry else 'DELETE', cache['id'], cache['ref'], cache['key'])
+              if not dry:
+                  gh('cache', 'delete', str(cache['id']), '--repo', repo)
           PY
