@@ -1107,6 +1107,82 @@ jobs:
           path: iosgridview.deb
           key: ${{ steps.iosgridview-key.outputs.key }}
 
+      - name: Detect invalid restored tweak caches
+        shell: bash
+        env:
+          KEY_0: ${{ steps.ytuhd-package-key.outputs.key }}
+          HIT_0: ${{ steps.ytuhd-package-cache.outputs.cache-hit }}
+          KEY_1: ${{ steps.youpip-key.outputs.key }}
+          HIT_1: ${{ steps.youpip-cache.outputs.cache-hit }}
+          KEY_2: ${{ steps.ryd-key.outputs.key }}
+          HIT_2: ${{ steps.ryd-cache.outputs.cache-hit }}
+          KEY_3: ${{ steps.ygs-key.outputs.key }}
+          HIT_3: ${{ steps.ygs-cache.outputs.cache-hit }}
+          KEY_4: ${{ steps.ytvo-key.outputs.key }}
+          HIT_4: ${{ steps.ytvo-cache.outputs.cache-hit }}
+          KEY_5: ${{ steps.ytabconfig-key.outputs.key }}
+          HIT_5: ${{ steps.ytabconfig-cache.outputs.cache-hit }}
+          KEY_6: ${{ steps.uncap-key.outputs.key }}
+          HIT_6: ${{ steps.uncap-cache.outputs.cache-hit }}
+          KEY_7: ${{ steps.demc-key.outputs.key }}
+          HIT_7: ${{ steps.demc-cache.outputs.cache-hit }}
+          KEY_8: ${{ steps.youslider-key.outputs.key }}
+          HIT_8: ${{ steps.youslider-cache.outputs.cache-hit }}
+          KEY_9: ${{ steps.ytweaks-key.outputs.key }}
+          HIT_9: ${{ steps.ytweaks-cache.outputs.cache-hit }}
+          KEY_10: ${{ steps.gonerino-key.outputs.key }}
+          HIT_10: ${{ steps.gonerino-cache.outputs.cache-hit }}
+          KEY_11: ${{ steps.ytshare-key.outputs.key }}
+          HIT_11: ${{ steps.ytshare-cache.outputs.cache-hit }}
+          KEY_12: ${{ steps.volboost-key.outputs.key }}
+          HIT_12: ${{ steps.volboost-cache.outputs.cache-hit }}
+          KEY_13: ${{ steps.youquality-key.outputs.key }}
+          HIT_13: ${{ steps.youquality-cache.outputs.cache-hit }}
+          KEY_14: ${{ steps.minimalnav-key.outputs.key }}
+          HIT_14: ${{ steps.minimalnav-cache.outputs.cache-hit }}
+          KEY_15: ${{ steps.iosgridview-key.outputs.key }}
+          HIT_15: ${{ steps.iosgridview-cache.outputs.cache-hit }}
+        run: |
+          set -euo pipefail
+          mkdir -p cache-health
+          python3 - <<'PY'
+          import os, json, subprocess, pathlib
+          entries = [
+              ('YTUHD', 'ytuhd.deb', 'YTUHD/control', 0),
+              ('YouPiP', 'youpip.deb', 'YouPiP/control', 1),
+              ('RYD', 'ryd.deb', 'Return-YouTube-Dislikes/control', 2),
+              ('YouGroupSettings', 'ygs.deb', 'YouGroupSettings/control', 3),
+              ('YTVideoOverlay', 'ytvo.deb', 'YTVideoOverlay/control', 4),
+              ('YTABConfig', 'ytabconfig.deb', 'YTABConfig/control', 5),
+              ('UncappedAVPlayer', 'uncapavplayer.deb', 'UncappedAVPlayer/control', 6),
+              ('DontEatMyContent', 'demc.deb', 'DontEatMyContent/control', 7),
+              ('YouSlider', 'youslider.deb', 'YouSlider/control', 8),
+              ('YTweaks', 'ytweaks.deb', 'YTweaks/control', 9),
+              ('Gonerino', 'gonerino.deb', 'Gonerino/control', 10),
+              ('youtube-native-share', 'ytnativeshare.deb', 'youtube-native-share/control', 11),
+              ('VolumeBoostYT', 'volboostyt.deb', 'VolumeBoostYT/control', 12),
+              ('YouQuality', 'youquality.deb', 'YouQuality/control', 13),
+              ('MinimalNav', 'minimalnav.deb', 'MinimalNav/control', 14),
+              ('IOSGridView', 'iosgridview.deb', 'IOSGridView/control', 15),
+          ]
+          invalid=[]
+          for name, deb, control, i in entries:
+              if os.environ.get(f"HIT_{i}") != "true":
+                  continue
+              key=os.environ.get(f"KEY_{i}", "")
+              if not key or not pathlib.Path(control).is_file():
+                  continue
+              expected=next((x.split(":",1)[1].strip() for x in pathlib.Path(control).read_text().splitlines() if x.startswith("Package:")), "")
+              p=pathlib.Path(deb)
+              check=subprocess.run(["dpkg-deb","--info",deb],capture_output=True) if p.is_file() and p.stat().st_size else None
+              actual=subprocess.run(["dpkg-deb","-f",deb,"Package"],capture_output=True,text=True) if check and check.returncode==0 else None
+              if expected and actual and actual.returncode==0 and actual.stdout.strip()==expected:
+                  continue
+              reason="missing_or_unreadable_deb" if not check or check.returncode else "package_identifier_mismatch"
+              invalid.append({"tweak":name,"file":deb,"cache_key":key,"reason":reason,"expected_package":expected})
+          pathlib.Path("cache-health/invalid-detected.json").write_text(json.dumps(invalid,indent=2)+"\n")
+          print("Invalid restored tweak caches:",len(invalid))
+          PY
       - name: Timing checkpoint before Build YouMod
         run: echo "TWEAK_BUILD_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
@@ -1118,9 +1194,7 @@ jobs:
           mv packages/*.deb ${{ github.workspace }}/youmod.deb
 
       - name: Set unique IPA filename
-        shell: bash
-        run: |
-          echo "IPA_NAME=YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}_build${{ github.run_number }}_attempt${{ github.run_attempt }}.ipa" >> "$GITHUB_ENV"
+        run: echo "IPA_NAME=YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}_build${{ github.run_number }}_attempt${{ github.run_attempt }}.ipa" >> "$GITHUB_ENV"
 
       - name: Build YouPiP
         if: ${{ inputs.youpip }}
@@ -2317,6 +2391,47 @@ jobs:
           files: ${{ env.IPA_NAME }}
           draft: true
           
+      - name: Finalize invalid cache report
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          mkdir -p cache-health
+          python3 - <<'PY'
+          import os, json, hashlib, pathlib, subprocess
+          path=pathlib.Path('cache-health/invalid-detected.json')
+          detected=json.loads(path.read_text()) if path.exists() else []
+          rows=[]
+          for item in detected:
+              deb=pathlib.Path(item['file'])
+              valid=False
+              digest=None
+              if deb.is_file() and deb.stat().st_size:
+                  info=subprocess.run(['dpkg-deb','--info',str(deb)],capture_output=True)
+                  if info.returncode==0:
+                      pkg=subprocess.run(['dpkg-deb','-f',str(deb),'Package'],capture_output=True,text=True)
+                      valid=pkg.returncode==0 and pkg.stdout.strip()==item['expected_package']
+                  if valid:
+                      digest=hashlib.sha256(deb.read_bytes()).hexdigest()
+              item['rebuild_successful']=valid
+              item['rebuilt_sha256']=digest
+              rows.append(item)
+          report={'schema_version':1,'repository':os.environ['GITHUB_REPOSITORY'],
+                  'ref':os.environ['GITHUB_REF'],'run_id':int(os.environ['GITHUB_RUN_ID']),
+                  'run_attempt':int(os.environ['GITHUB_RUN_ATTEMPT']),
+                  'invalid_caches':rows}
+          pathlib.Path('cache-health/invalid-cache-report.json').write_text(json.dumps(report,indent=2)+'\n')
+          print('Invalid entries:',len(rows),'rebuilt:',sum(x['rebuild_successful'] for x in rows))
+          PY
+
+      - name: Upload invalid cache report
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: invalid-cache-report-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cache-health/invalid-cache-report.json
+          if-no-files-found: error
+          retention-days: 30
+
       - name: Job Summary - Build Complete
         run: |
           echo -e '### 🛠️ Build IPA with tweaks Complete!' >> $GITHUB_STEP_SUMMARY
@@ -2329,113 +2444,70 @@ jobs:
         run: |
           echo -e '### 🧹 Cleanup\n\nYou can remove previous GitHub Actions run here: https://github.com/${{ github.repository }}/actions/workflows/delete-old-workflows-run.yml And if you want to delelte old draft releases you have then here: https://github.com/${{ github.repository }}/actions/workflows/delete-old-draft-releases.yml' >> $GITHUB_STEP_SUMMARY
 
-      - name: Build diagnostics and timing summary
+      - name: Build diagnostics and cache health summary
         if: ${{ always() }}
         shell: bash
         env:
-          SOURCE_REPO: ${{ inputs.repo }}
-          SOURCE_BRANCH: ${{ inputs.branch }}
-          CACHE_0: ${{ steps.cache-theos.outcome == 'skipped' && 'SKIPPED' || (steps.cache-theos.outcome != 'success' && 'UNAVAILABLE' || (steps.cache-theos.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_1: ${{ steps.ytuhd-package-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytuhd-package-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytuhd-package-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_2: ${{ steps.ytuhd-vendor-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytuhd-vendor-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytuhd-vendor-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_3: ${{ steps.youpip-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youpip-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youpip-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_4: ${{ steps.ryd-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ryd-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ryd-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_5: ${{ steps.ygs-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ygs-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ygs-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_6: ${{ steps.ytvo-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytvo-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytvo-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_7: ${{ steps.ytabconfig-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytabconfig-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytabconfig-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_8: ${{ steps.uncap-cache.outcome == 'skipped' && 'SKIPPED' || (steps.uncap-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.uncap-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_9: ${{ steps.demc-cache.outcome == 'skipped' && 'SKIPPED' || (steps.demc-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.demc-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_10: ${{ steps.youslider-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youslider-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youslider-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_11: ${{ steps.alderis-cache.outcome == 'skipped' && 'SKIPPED' || (steps.alderis-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.alderis-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_12: ${{ steps.ytweaks-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytweaks-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytweaks-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_13: ${{ steps.gonerino-cache.outcome == 'skipped' && 'SKIPPED' || (steps.gonerino-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.gonerino-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_14: ${{ steps.ytshare-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytshare-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytshare-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_15: ${{ steps.volboost-cache.outcome == 'skipped' && 'SKIPPED' || (steps.volboost-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.volboost-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_16: ${{ steps.youquality-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youquality-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youquality-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_17: ${{ steps.minimalnav-cache.outcome == 'skipped' && 'SKIPPED' || (steps.minimalnav-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.minimalnav-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          CACHE_18: ${{ steps.iosgridview-cache.outcome == 'skipped' && 'SKIPPED' || (steps.iosgridview-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.iosgridview-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
-          OPT_0: ${{ inputs.youpip && 'ON' || 'OFF' }}
-          OPT_1: ${{ inputs.ytuhd && 'ON' || 'OFF' }}
-          OPT_2: ${{ inputs.ryd && 'ON' || 'OFF' }}
-          OPT_3: ${{ inputs.abconfig && 'ON' || 'OFF' }}
-          OPT_4: ${{ inputs.youquality && 'ON' || 'OFF' }}
-          OPT_5: ${{ inputs.demc && 'ON' || 'OFF' }}
-          OPT_6: ${{ inputs.ytweaks && 'ON' || 'OFF' }}
-          OPT_7: ${{ inputs.youslider && 'ON' || 'OFF' }}
-          OPT_8: ${{ inputs.gonerino && 'ON' || 'OFF' }}
-          OPT_9: ${{ inputs.ytshare && 'ON' || 'OFF' }}
-          OPT_10: ${{ inputs.volboost && 'ON' || 'OFF' }}
-          OPT_11: ${{ inputs.minimalnav && 'ON' || 'OFF' }}
-          OPT_12: ${{ inputs.iosgridview && 'ON' || 'OFF' }}
+          CACHE_0: ${{ steps.ytuhd-package-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytuhd-package-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytuhd-package-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_1: ${{ steps.youpip-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youpip-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youpip-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_2: ${{ steps.ryd-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ryd-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ryd-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_3: ${{ steps.ygs-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ygs-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ygs-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_4: ${{ steps.ytvo-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytvo-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytvo-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_5: ${{ steps.ytabconfig-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytabconfig-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytabconfig-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_6: ${{ steps.uncap-cache.outcome == 'skipped' && 'SKIPPED' || (steps.uncap-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.uncap-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_7: ${{ steps.demc-cache.outcome == 'skipped' && 'SKIPPED' || (steps.demc-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.demc-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_8: ${{ steps.youslider-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youslider-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youslider-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_9: ${{ steps.ytweaks-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytweaks-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytweaks-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_10: ${{ steps.gonerino-cache.outcome == 'skipped' && 'SKIPPED' || (steps.gonerino-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.gonerino-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_11: ${{ steps.ytshare-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytshare-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytshare-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_12: ${{ steps.volboost-cache.outcome == 'skipped' && 'SKIPPED' || (steps.volboost-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.volboost-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_13: ${{ steps.youquality-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youquality-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youquality-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_14: ${{ steps.minimalnav-cache.outcome == 'skipped' && 'SKIPPED' || (steps.minimalnav-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.minimalnav-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_15: ${{ steps.iosgridview-cache.outcome == 'skipped' && 'SKIPPED' || (steps.iosgridview-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.iosgridview-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
         run: |
           set -euo pipefail
           now=$(date +%s)
-          started=${BUILD_STARTED_EPOCH:-$now}
-          duration() { local n=$1; printf "%02d:%02d:%02d" "$((n/3600))" "$(((n%3600)/60))" "$((n%60))"; }
+          start=${BUILD_STARTED_EPOCH:-$now}
+          fmt() { printf "%02d:%02d:%02d" "$(( $1/3600 ))" "$(( ($1%3600)/60 ))" "$(( $1%60 ))"; }
           {
-            echo "## Chimbul build diagnostics"
+            echo "## Build diagnostics"
+            echo "- Elapsed runner time: $(fmt "$((now-start))")"
+            echo "- YouTube: ${YT_VERSION:-unknown}; YouMod: ${YOUMOD_VERSION:-unknown}"
+            echo "- IPA: ${IPA_NAME:-unknown}"
+            echo "- Source: ${{ inputs.repo }} / ${{ inputs.branch }}"
+            if [ -d YouMod/.git ]; then echo "- Commit: $(git -C YouMod rev-parse --short HEAD)"; fi
+            if [ -n "${TWEAK_BUILD_STARTED_EPOCH:-}" ]; then echo "- Setup/restores: $(fmt "$((TWEAK_BUILD_STARTED_EPOCH-start))")"; fi
+            if [ -n "${IPA_INJECTION_STARTED_EPOCH:-}" ] && [ -n "${TWEAK_BUILD_STARTED_EPOCH:-}" ]; then echo "- Builds: $(fmt "$((IPA_INJECTION_STARTED_EPOCH-TWEAK_BUILD_STARTED_EPOCH))")"; fi
+            if [ -n "${RELEASE_STARTED_EPOCH:-}" ] && [ -n "${IPA_INJECTION_STARTED_EPOCH:-}" ]; then echo "- IPA injection/check: $(fmt "$((RELEASE_STARTED_EPOCH-IPA_INJECTION_STARTED_EPOCH))")"; fi
             echo ""
-            if [ -f "${IPA_NAME:-__missing__}" ]; then
-              echo "- **IPA:** Created"
-            else
-              echo "- **IPA:** Not found (build may have failed)"
-            fi
-            echo "- **Started (UTC):** ${BUILD_STARTED_UTC:-unavailable}"
-            echo "- **Runner elapsed:** $(duration "$((now-started))")"
-            echo "- **YouTube:** ${YT_VERSION:-unavailable}"
-            echo "- **YouMod:** ${YOUMOD_VERSION:-unavailable}"
-            echo "- **Filename:** ${IPA_NAME:-unavailable}"
-            echo "- **Source:** ${SOURCE_REPO} (${SOURCE_BRANCH})"
-            if [ -d YouMod/.git ]; then
-              echo "- **Commit:** $(git -C YouMod rev-parse --short=12 HEAD)"
-            fi
-            echo ""
-            echo "### Stage timing (approximate)"
-            if [ -n "${TWEAK_BUILD_STARTED_EPOCH:-}" ]; then
-              echo "- Setup/restores: $(duration "$((TWEAK_BUILD_STARTED_EPOCH-started))")"
-            fi
-            if [ -n "${IPA_INJECTION_STARTED_EPOCH:-}" ] && [ -n "${TWEAK_BUILD_STARTED_EPOCH:-}" ]; then
-              echo "- Tweak builds/cache saves: $(duration "$((IPA_INJECTION_STARTED_EPOCH-TWEAK_BUILD_STARTED_EPOCH))")"
-            fi
-            if [ -n "${RELEASE_STARTED_EPOCH:-}" ] && [ -n "${IPA_INJECTION_STARTED_EPOCH:-}" ]; then
-              echo "- Injection/Mach-O: $(duration "$((RELEASE_STARTED_EPOCH-IPA_INJECTION_STARTED_EPOCH))")"
-            fi
-            echo ""
-            echo "### Cache status"
-            echo "| Cache | Result |"
+            echo "### Cache restore status"
+            echo "| Tweak | Result |"
             echo "|---|---|"
-            echo "| Theos | ${CACHE_0} |"
-            echo "| YTUHD package | ${CACHE_1} |"
-            echo "| YTUHD vendors | ${CACHE_2} |"
-            echo "| YouPiP | ${CACHE_3} |"
-            echo "| RYD | ${CACHE_4} |"
-            echo "| YouGroupSettings | ${CACHE_5} |"
-            echo "| YTVideoOverlay | ${CACHE_6} |"
-            echo "| YTABConfig | ${CACHE_7} |"
-            echo "| UncappedAVPlayer | ${CACHE_8} |"
-            echo "| DontEatMyContent | ${CACHE_9} |"
-            echo "| YouSlider | ${CACHE_10} |"
-            echo "| Alderis | ${CACHE_11} |"
-            echo "| YTweaks | ${CACHE_12} |"
-            echo "| Gonerino | ${CACHE_13} |"
-            echo "| youtube-native-share | ${CACHE_14} |"
-            echo "| VolumeBoostYT | ${CACHE_15} |"
-            echo "| YouQuality | ${CACHE_16} |"
-            echo "| MinimalNav | ${CACHE_17} |"
-            echo "| IOSGridView | ${CACHE_18} |"
+            echo "| YTUHD | $CACHE_0 |"
+            echo "| YouPiP | $CACHE_1 |"
+            echo "| RYD | $CACHE_2 |"
+            echo "| YouGroupSettings | $CACHE_3 |"
+            echo "| YTVideoOverlay | $CACHE_4 |"
+            echo "| YTABConfig | $CACHE_5 |"
+            echo "| UncappedAVPlayer | $CACHE_6 |"
+            echo "| DontEatMyContent | $CACHE_7 |"
+            echo "| YouSlider | $CACHE_8 |"
+            echo "| YTweaks | $CACHE_9 |"
+            echo "| Gonerino | $CACHE_10 |"
+            echo "| youtube-native-share | $CACHE_11 |"
+            echo "| VolumeBoostYT | $CACHE_12 |"
+            echo "| YouQuality | $CACHE_13 |"
+            echo "| MinimalNav | $CACHE_14 |"
+            echo "| IOSGridView | $CACHE_15 |"
             echo ""
-            echo "### Selected tweaks"
-            if [ "$OPT_0" = ON ]; then echo "- youpip"; fi
-            if [ "$OPT_1" = ON ]; then echo "- ytuhd"; fi
-            if [ "$OPT_2" = ON ]; then echo "- ryd"; fi
-            if [ "$OPT_3" = ON ]; then echo "- abconfig"; fi
-            if [ "$OPT_4" = ON ]; then echo "- youquality"; fi
-            if [ "$OPT_5" = ON ]; then echo "- demc"; fi
-            if [ "$OPT_6" = ON ]; then echo "- ytweaks"; fi
-            if [ "$OPT_7" = ON ]; then echo "- youslider"; fi
-            if [ "$OPT_8" = ON ]; then echo "- gonerino"; fi
-            if [ "$OPT_9" = ON ]; then echo "- ytshare"; fi
-            if [ "$OPT_10" = ON ]; then echo "- volboost"; fi
-            if [ "$OPT_11" = ON ]; then echo "- minimalnav"; fi
-            if [ "$OPT_12" = ON ]; then echo "- iosgridview"; fi
+            echo "### Invalid caches detected"
+            if [ -f cache-health/invalid-cache-report.json ]; then
+              python3 - <<'PY'
+          import json
+          r=json.load(open("cache-health/invalid-cache-report.json"))
+          for x in r["invalid_caches"]:
+              print("-",x["tweak"],"rebuild:","success" if x["rebuild_successful"] else "failed")
+          if not r["invalid_caches"]: print("- None detected")
+          PY
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
