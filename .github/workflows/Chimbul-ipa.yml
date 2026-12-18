@@ -132,8 +132,7 @@ jobs:
       contents: write
 
     steps:
-      - name: Start build diagnostics clock
-        shell: bash
+      - name: Start diagnostics clock
         run: |
           echo "BUILD_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
           echo "BUILD_STARTED_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
@@ -1108,8 +1107,7 @@ jobs:
           path: iosgridview.deb
           key: ${{ steps.iosgridview-key.outputs.key }}
 
-      - name: Record timing checkpoint
-        shell: bash
+      - name: Timing checkpoint before Build YouMod
         run: echo "TWEAK_BUILD_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Build YouMod
@@ -1119,11 +1117,9 @@ jobs:
           make clean package DEBUG=0 FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=rootless
           mv packages/*.deb ${{ github.workspace }}/youmod.deb
 
-      # Unique release filename; YouMod package version is unchanged.
       - name: Set unique IPA filename
         shell: bash
         run: |
-          set -euo pipefail
           echo "IPA_NAME=YouMod_${{ env.YT_VERSION }}_v${{ env.YOUMOD_VERSION }}_build${{ github.run_number }}_attempt${{ github.run_attempt }}.ipa" >> "$GITHUB_ENV"
 
       - name: Build YouPiP
@@ -2282,8 +2278,7 @@ jobs:
           path: iosgridview.deb
           key: ${{ steps.iosgridview-key.outputs.key }}
 
-      - name: Record timing checkpoint
-        shell: bash
+      - name: Timing checkpoint before Inject Tweaks Into IPA
         run: echo "IPA_INJECTION_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Inject Tweaks Into IPA
@@ -2311,8 +2306,7 @@ jobs:
             stage.ipa \
             "${{ env.IPA_NAME }}"
 
-      - name: Record timing checkpoint
-        shell: bash
+      - name: Timing checkpoint before Create a Draft Release
         run: echo "RELEASE_STARTED_EPOCH=$(date +%s)" >> "$GITHUB_ENV"
 
       - name: Create a Draft Release
@@ -2341,182 +2335,107 @@ jobs:
         env:
           SOURCE_REPO: ${{ inputs.repo }}
           SOURCE_BRANCH: ${{ inputs.branch }}
-          ENABLED_TWEAKS_JSON: ${{ toJSON(inputs) }}
-          CACHE_0: ${{ steps.cache-theos.outputs.cache-hit }}
-          CACHE_1: ${{ steps.ytuhd-package-cache.outputs.cache-hit }}
-          CACHE_2: ${{ steps.ytuhd-vendor-cache.outputs.cache-hit }}
-          CACHE_3: ${{ steps.youpip-cache.outputs.cache-hit }}
-          CACHE_4: ${{ steps.ryd-cache.outputs.cache-hit }}
-          CACHE_5: ${{ steps.ygs-cache.outputs.cache-hit }}
-          CACHE_6: ${{ steps.ytvo-cache.outputs.cache-hit }}
-          CACHE_7: ${{ steps.ytabconfig-cache.outputs.cache-hit }}
-          CACHE_8: ${{ steps.uncap-cache.outputs.cache-hit }}
-          CACHE_9: ${{ steps.demc-cache.outputs.cache-hit }}
-          CACHE_10: ${{ steps.youslider-cache.outputs.cache-hit }}
-          CACHE_11: ${{ steps.alderis-cache.outputs.cache-hit }}
-          CACHE_12: ${{ steps.ytweaks-cache.outputs.cache-hit }}
-          CACHE_13: ${{ steps.gonerino-cache.outputs.cache-hit }}
-          CACHE_14: ${{ steps.ytshare-cache.outputs.cache-hit }}
-          CACHE_15: ${{ steps.volboost-cache.outputs.cache-hit }}
-          CACHE_16: ${{ steps.youquality-cache.outputs.cache-hit }}
-          CACHE_17: ${{ steps.minimalnav-cache.outputs.cache-hit }}
-          CACHE_18: ${{ steps.iosgridview-cache.outputs.cache-hit }}
+          CACHE_0: ${{ steps.cache-theos.outcome == 'skipped' && 'SKIPPED' || (steps.cache-theos.outcome != 'success' && 'UNAVAILABLE' || (steps.cache-theos.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_1: ${{ steps.ytuhd-package-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytuhd-package-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytuhd-package-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_2: ${{ steps.ytuhd-vendor-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytuhd-vendor-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytuhd-vendor-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_3: ${{ steps.youpip-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youpip-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youpip-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_4: ${{ steps.ryd-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ryd-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ryd-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_5: ${{ steps.ygs-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ygs-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ygs-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_6: ${{ steps.ytvo-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytvo-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytvo-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_7: ${{ steps.ytabconfig-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytabconfig-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytabconfig-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_8: ${{ steps.uncap-cache.outcome == 'skipped' && 'SKIPPED' || (steps.uncap-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.uncap-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_9: ${{ steps.demc-cache.outcome == 'skipped' && 'SKIPPED' || (steps.demc-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.demc-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_10: ${{ steps.youslider-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youslider-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youslider-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_11: ${{ steps.alderis-cache.outcome == 'skipped' && 'SKIPPED' || (steps.alderis-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.alderis-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_12: ${{ steps.ytweaks-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytweaks-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytweaks-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_13: ${{ steps.gonerino-cache.outcome == 'skipped' && 'SKIPPED' || (steps.gonerino-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.gonerino-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_14: ${{ steps.ytshare-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytshare-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytshare-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_15: ${{ steps.volboost-cache.outcome == 'skipped' && 'SKIPPED' || (steps.volboost-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.volboost-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_16: ${{ steps.youquality-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youquality-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youquality-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_17: ${{ steps.minimalnav-cache.outcome == 'skipped' && 'SKIPPED' || (steps.minimalnav-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.minimalnav-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_18: ${{ steps.iosgridview-cache.outcome == 'skipped' && 'SKIPPED' || (steps.iosgridview-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.iosgridview-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          OPT_0: ${{ inputs.youpip && 'ON' || 'OFF' }}
+          OPT_1: ${{ inputs.ytuhd && 'ON' || 'OFF' }}
+          OPT_2: ${{ inputs.ryd && 'ON' || 'OFF' }}
+          OPT_3: ${{ inputs.abconfig && 'ON' || 'OFF' }}
+          OPT_4: ${{ inputs.youquality && 'ON' || 'OFF' }}
+          OPT_5: ${{ inputs.demc && 'ON' || 'OFF' }}
+          OPT_6: ${{ inputs.ytweaks && 'ON' || 'OFF' }}
+          OPT_7: ${{ inputs.youslider && 'ON' || 'OFF' }}
+          OPT_8: ${{ inputs.gonerino && 'ON' || 'OFF' }}
+          OPT_9: ${{ inputs.ytshare && 'ON' || 'OFF' }}
+          OPT_10: ${{ inputs.volboost && 'ON' || 'OFF' }}
+          OPT_11: ${{ inputs.minimalnav && 'ON' || 'OFF' }}
+          OPT_12: ${{ inputs.iosgridview && 'ON' || 'OFF' }}
         run: |
           set -euo pipefail
           now=$(date +%s)
           started=${BUILD_STARTED_EPOCH:-$now}
-          elapsed=$((now-started))
-          fmt_time() { printf "%02d:%02d:%02d" "$(( $1/3600 ))" "$(( ($1%3600)/60 ))" "$(( $1%60 ))"; }
+          duration() { local n=$1; printf "%02d:%02d:%02d" "$((n/3600))" "$(((n%3600)/60))" "$((n%60))"; }
           {
             echo "## Chimbul build diagnostics"
             echo ""
-            echo "- **Result:** $([ -f "${IPA_NAME:-__missing__}" ] && echo "IPA created" || echo "IPA not found (build may have failed)")"
-            echo "- **Started (UTC):** ${BUILD_STARTED_UTC:-unknown}"
-            echo "- **Elapsed runner time:** $(fmt_time "$elapsed")"
-            echo "- **YouTube version:** ${YT_VERSION:-unavailable}"
-            echo "- **YouMod version:** ${YOUMOD_VERSION:-unavailable}"
-            echo "- **IPA filename:** ${IPA_NAME:-unavailable}"
+            if [ -f "${IPA_NAME:-__missing__}" ]; then
+              echo "- **IPA:** Created"
+            else
+              echo "- **IPA:** Not found (build may have failed)"
+            fi
+            echo "- **Started (UTC):** ${BUILD_STARTED_UTC:-unavailable}"
+            echo "- **Runner elapsed:** $(duration "$((now-started))")"
+            echo "- **YouTube:** ${YT_VERSION:-unavailable}"
+            echo "- **YouMod:** ${YOUMOD_VERSION:-unavailable}"
+            echo "- **Filename:** ${IPA_NAME:-unavailable}"
             echo "- **Source:** ${SOURCE_REPO} (${SOURCE_BRANCH})"
             if [ -d YouMod/.git ]; then
-              echo "- **YouMod commit:** $(git -C YouMod rev-parse --short=12 HEAD)"
+              echo "- **Commit:** $(git -C YouMod rev-parse --short=12 HEAD)"
             fi
-            echo "- **Run:** ${GITHUB_RUN_NUMBER} (attempt ${GITHUB_RUN_ATTEMPT})"
             echo ""
-            echo "### Stage timing (approximate intervals)"
+            echo "### Stage timing (approximate)"
             if [ -n "${TWEAK_BUILD_STARTED_EPOCH:-}" ]; then
-              echo "- Setup, downloads and cache restoration: $(fmt_time "$((TWEAK_BUILD_STARTED_EPOCH-started))")"
+              echo "- Setup/restores: $(duration "$((TWEAK_BUILD_STARTED_EPOCH-started))")"
             fi
             if [ -n "${IPA_INJECTION_STARTED_EPOCH:-}" ] && [ -n "${TWEAK_BUILD_STARTED_EPOCH:-}" ]; then
-              echo "- Tweak builds and package caching: $(fmt_time "$((IPA_INJECTION_STARTED_EPOCH-TWEAK_BUILD_STARTED_EPOCH))")"
+              echo "- Tweak builds/cache saves: $(duration "$((IPA_INJECTION_STARTED_EPOCH-TWEAK_BUILD_STARTED_EPOCH))")"
             fi
             if [ -n "${RELEASE_STARTED_EPOCH:-}" ] && [ -n "${IPA_INJECTION_STARTED_EPOCH:-}" ]; then
-              echo "- IPA injection, staging and Mach-O checks: $(fmt_time "$((RELEASE_STARTED_EPOCH-IPA_INJECTION_STARTED_EPOCH))")"
+              echo "- Injection/Mach-O: $(duration "$((RELEASE_STARTED_EPOCH-IPA_INJECTION_STARTED_EPOCH))")"
             fi
             echo ""
-            echo "### Cache results"
-            echo "| Cache | Status |"
+            echo "### Cache status"
+            echo "| Cache | Result |"
             echo "|---|---|"
-            case "${CACHE_0}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| Theos | $state |"
-            case "${CACHE_1}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YTUHD package | $state |"
-            case "${CACHE_2}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YTUHD vendors | $state |"
-            case "${CACHE_3}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YouPiP | $state |"
-            case "${CACHE_4}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| RYD | $state |"
-            case "${CACHE_5}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YouGroupSettings | $state |"
-            case "${CACHE_6}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YTVideoOverlay | $state |"
-            case "${CACHE_7}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YTABConfig | $state |"
-            case "${CACHE_8}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| UncappedAVPlayer | $state |"
-            case "${CACHE_9}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| DontEatMyContent | $state |"
-            case "${CACHE_10}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YouSlider | $state |"
-            case "${CACHE_11}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| Alderis | $state |"
-            case "${CACHE_12}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YTweaks | $state |"
-            case "${CACHE_13}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| Gonerino | $state |"
-            case "${CACHE_14}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| youtube-native-share | $state |"
-            case "${CACHE_15}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| VolumeBoostYT | $state |"
-            case "${CACHE_16}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| YouQuality | $state |"
-            case "${CACHE_17}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| MinimalNav | $state |"
-            case "${CACHE_18}" in
-              true) state="Hit" ;;
-              false) state="Miss" ;;
-              *) state="Skipped / unavailable" ;;
-            esac
-            echo "| IOSGridView | $state |"
+            echo "| Theos | ${CACHE_0} |"
+            echo "| YTUHD package | ${CACHE_1} |"
+            echo "| YTUHD vendors | ${CACHE_2} |"
+            echo "| YouPiP | ${CACHE_3} |"
+            echo "| RYD | ${CACHE_4} |"
+            echo "| YouGroupSettings | ${CACHE_5} |"
+            echo "| YTVideoOverlay | ${CACHE_6} |"
+            echo "| YTABConfig | ${CACHE_7} |"
+            echo "| UncappedAVPlayer | ${CACHE_8} |"
+            echo "| DontEatMyContent | ${CACHE_9} |"
+            echo "| YouSlider | ${CACHE_10} |"
+            echo "| Alderis | ${CACHE_11} |"
+            echo "| YTweaks | ${CACHE_12} |"
+            echo "| Gonerino | ${CACHE_13} |"
+            echo "| youtube-native-share | ${CACHE_14} |"
+            echo "| VolumeBoostYT | ${CACHE_15} |"
+            echo "| YouQuality | ${CACHE_16} |"
+            echo "| MinimalNav | ${CACHE_17} |"
+            echo "| IOSGridView | ${CACHE_18} |"
             echo ""
-            echo "### Enabled tweaks"
-            python3 - <<'PYJSON'
-          import json, os
-          data=json.loads(os.environ["ENABLED_TWEAKS_JSON"])
-          options=["youpip","ytuhd","ryd","abconfig","youquality","demc","ytweaks","youslider","gonerino","ytshare","volboost","minimalnav","iosgridview"]
-          enabled=[key for key in options if data.get(key) is True or data.get(key)=="true"]
-          print(", ".join(enabled) if enabled else "None selected")
-          PYJSON
+            echo "### Selected tweaks"
+            if [ "$OPT_0" = ON ]; then echo "- youpip"; fi
+            if [ "$OPT_1" = ON ]; then echo "- ytuhd"; fi
+            if [ "$OPT_2" = ON ]; then echo "- ryd"; fi
+            if [ "$OPT_3" = ON ]; then echo "- abconfig"; fi
+            if [ "$OPT_4" = ON ]; then echo "- youquality"; fi
+            if [ "$OPT_5" = ON ]; then echo "- demc"; fi
+            if [ "$OPT_6" = ON ]; then echo "- ytweaks"; fi
+            if [ "$OPT_7" = ON ]; then echo "- youslider"; fi
+            if [ "$OPT_8" = ON ]; then echo "- gonerino"; fi
+            if [ "$OPT_9" = ON ]; then echo "- ytshare"; fi
+            if [ "$OPT_10" = ON ]; then echo "- volboost"; fi
+            if [ "$OPT_11" = ON ]; then echo "- minimalnav"; fi
+            if [ "$OPT_12" = ON ]; then echo "- iosgridview"; fi
           } >> "$GITHUB_STEP_SUMMARY"
