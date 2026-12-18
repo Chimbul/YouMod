@@ -32,7 +32,7 @@ on:
 
       icon_url:
         description: "Custom App Icon URL (Optional, PNG/JPG link)"
-        default: ""
+        default: "https://github.com/Chimbul/YouMod/blob/pre-release/Icon.png"
         required: false
         type: string
 
@@ -68,7 +68,7 @@ on:
 
       youquality:
         description: "Integrate YouQuality"
-        default: false
+        default: true
         required: false
         type: boolean
 
@@ -96,14 +96,15 @@ on:
         required: false
         type: boolean
 
-        ytshare_update_protobuf:
-          description: "Update protobuf revision after successful IPA build"
-          default: false
-          required: false
-          type: boolean
       ytshare:
         description: "Integrate youtube-native-share"
         default: true
+        required: false
+        type: boolean
+
+      ytshare_update_protobuf:
+        description: "Update protobuf revision after successful IPA build"
+        default: false
         required: false
         type: boolean
 
