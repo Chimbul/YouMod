@@ -1,0 +1,77 @@
+name: Chimbul Cache Maintenance
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: 'Build run ID containing invalid-cache-report artifact'
+        required: true
+        type: string
+      source_attempt:
+        description: 'Build attempt number'
+        required: true
+        default: '1'
+        type: string
+      dry_run:
+        description: 'Preview only (recommended)'
+        required: true
+        default: true
+        type: boolean
+      confirm_delete:
+        description: 'Type DELETE to authorize deletion when dry_run is false'
+        required: false
+        type: string
+permissions:
+  contents: read
+  actions: write
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download source report
+        uses: actions/download-artifact@v4
+        with:
+          name: invalid-cache-report-${{ inputs.source_run_id }}-${{ inputs.source_attempt }}
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+          path: report
+      - name: Verify report and clean exact cache entries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          SOURCE_ATTEMPT: ${{ inputs.source_attempt }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          CONFIRM_DELETE: ${{ inputs.confirm_delete }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json,os,subprocess,pathlib,sys
+          def api(path, method='GET'):
+              cmd=['gh','api','-X',method,path]
+              p=subprocess.run(cmd,text=True,capture_output=True)
+              if p.returncode: raise RuntimeError(f'GitHub API {method} failed: {p.stderr}')
+              return json.loads(p.stdout) if p.stdout.strip() else {}
+          repo=os.environ['GITHUB_REPOSITORY']
+          runid=int(os.environ['SOURCE_RUN_ID'])
+          attempt=int(os.environ['SOURCE_ATTEMPT'])
+          dry=os.environ['DRY_RUN'].lower()=='true'
+          if not dry and os.environ['CONFIRM_DELETE']!='DELETE': sys.exit('Deletion requires confirm_delete=DELETE')
+          report=json.loads(pathlib.Path('report/invalid-cache-report.json').read_text())
+          run=api(f'repos/{repo}/actions/runs/{runid}')
+          expected_ref=f"refs/heads/{run['head_branch']}"
+          if (report.get('repository')!=repo or report.get('run_id')!=runid or
+              report.get('run_attempt')!=attempt or report.get('ref')!=expected_ref or
+              run.get('event')!='workflow_dispatch'):
+              sys.exit('Report provenance mismatch; refusing cleanup')
+          if report.get('schema_version')!=1: sys.exit('Unknown report schema')
+          for item in report.get('invalid_caches',[]):
+              if item.get('rebuild_successful') is not True: continue
+              key=item.get('cache_key','')
+              if not key or '/' in key or len(key)>512: continue
+              from urllib.parse import quote
+              data=api(f'repos/{repo}/actions/caches?key={quote(key,safe="")}&per_page=100')
+              matches=[c for c in data.get('actions_caches',[]) if c.get('key')==key and c.get('ref')==expected_ref]
+              for cache in matches:
+                  print(('PREVIEW' if dry else 'DELETE'),item.get('tweak'),key,cache['id'],cache['ref'])
+                  if not dry: api(f'repos/{repo}/actions/caches/{cache["id"]}','DELETE')
+          PY
