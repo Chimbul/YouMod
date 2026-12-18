@@ -96,6 +96,11 @@ on:
         required: false
         type: boolean
 
+        ytshare_update_protobuf:
+          description: "Update protobuf revision after successful IPA build"
+          default: false
+          required: false
+          type: boolean
       ytshare:
         description: "Integrate youtube-native-share"
         default: true
@@ -954,28 +959,31 @@ jobs:
         if: ${{ inputs.ytshare }}
         id: ytshare-key
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UPDATE_PROTOBUF: ${{ inputs.ytshare_update_protobuf }}
         run: |
           set -euo pipefail
-
           YTSHARE_COMMIT=$(git -C youtube-native-share rev-parse HEAD)
           YT_HEADER_COMMIT=$(git -C "$THEOS/include/YouTubeHeader" rev-parse HEAD)
           PS_HEADER_COMMIT=$(git -C "$THEOS/include/PSHeader" rev-parse HEAD)
-
-          PROTOBUF_COMMIT=$(git ls-remote https://github.com/protocolbuffers/protobuf.git HEAD | awk '{print $1}')
-          if [[ ! "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-            echo "::error::Failed to resolve protobuf commit"
-            exit 1
+          FILE=".github/cache-versions/ytshare-protobuf.txt"
+          # Read from the workflow branch, not the separately checked out YouMod source.
+          CURRENT=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${FILE}?ref=${GITHUB_REF_NAME}")
+          PROTOBUF_COMMIT=$(printf '%s' "$CURRENT" | jq -r '.content' | base64 -d | tr -d '\r\n')
+          [[ "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Invalid stored protobuf commit'; exit 1; }
+          echo "Persisted protobuf commit: $PROTOBUF_COMMIT"
+          if [[ "$UPDATE_PROTOBUF" == 'true' ]]; then
+            PROTOBUF_COMMIT=$(git ls-remote https://github.com/protocolbuffers/protobuf.git HEAD | awk '{print $1}')
+            [[ "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo '::error::Cannot resolve protobuf HEAD'; exit 1; }
           fi
-          
+          PROTOBUF_KEY="ytshare-protobuf-v1-${PROTOBUF_COMMIT}"
+          KEY="ytshare-deb-v2-ubuntu-sdk16.5-arm64-${THEOS_COMMIT}-${YTSHARE_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}-${PROTOBUF_COMMIT}"
           echo "protobuf-commit=$PROTOBUF_COMMIT" >> "$GITHUB_OUTPUT"
-          
-          KEY="ytshare-deb-v1-ubuntu-sdk16.5-arm64-${THEOS_COMMIT}-${YTSHARE_COMMIT}-${YT_HEADER_COMMIT}-${PS_HEADER_COMMIT}-${PROTOBUF_COMMIT}"
-
-          echo "youtube-native-share commit: $YTSHARE_COMMIT"
-          echo "protobuf commit: $PROTOBUF_COMMIT"
-          echo "Cache key: $KEY"
-
+          echo "protobuf-key=$PROTOBUF_KEY" >> "$GITHUB_OUTPUT"
           echo "key=$KEY" >> "$GITHUB_OUTPUT"
+          echo "Selected protobuf commit: $PROTOBUF_COMMIT"
+          echo "YTShare cache key: $KEY"
 
       - name: Restore youtube-native-share package
         if: ${{ inputs.ytshare }}
@@ -985,6 +993,59 @@ jobs:
           path: ytnativeshare.deb
           key: ${{ steps.ytshare-key.outputs.key }}
 
+      - name: Validate youtube-native-share cache
+        if: ${{ inputs.ytshare }}
+        id: ytshare-validate
+        shell: bash
+        run: |
+          set -euo pipefail
+          expected=$(awk '/^Package:/ {print $2; exit}' youtube-native-share/control)
+          test -n "$expected"
+          valid=false
+          if [[ -s ytnativeshare.deb ]] && dpkg-deb --info ytnativeshare.deb >/dev/null 2>&1; then
+            actual=$(dpkg-deb -f ytnativeshare.deb Package)
+            [[ "$actual" == "$expected" ]] && valid=true
+          fi
+          if [[ "$valid" != true ]]; then rm -f ytnativeshare.deb; fi
+          echo "valid=$valid" >> "$GITHUB_OUTPUT"
+
+      - name: Restore YTShare protobuf source
+        if: ${{ inputs.ytshare && steps.ytshare-validate.outputs.valid != 'true' }}
+        id: ytshare-protobuf-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ytshare-protobuf
+          key: ${{ steps.ytshare-key.outputs.protobuf-key }}
+
+      - name: Prepare YTShare protobuf source
+        if: ${{ inputs.ytshare && steps.ytshare-validate.outputs.valid != 'true' }}
+        shell: bash
+        env:
+          PROTOBUF_COMMIT: ${{ steps.ytshare-key.outputs.protobuf-commit }}
+        run: |
+          set -euo pipefail
+          valid=false
+          if [[ -d ytshare-protobuf/.git ]]; then
+            actual=$(git -C ytshare-protobuf rev-parse HEAD 2>/dev/null || true)
+            [[ "$actual" == "$PROTOBUF_COMMIT" ]] && valid=true
+          fi
+          if [[ "$valid" != true ]]; then
+            rm -rf ytshare-protobuf
+            mkdir -p ytshare-protobuf
+            git -C ytshare-protobuf init -q
+            git -C ytshare-protobuf remote add origin https://github.com/protocolbuffers/protobuf.git
+            git -C ytshare-protobuf fetch --quiet --depth=1 origin "$PROTOBUF_COMMIT"
+            git -C ytshare-protobuf checkout --quiet --detach FETCH_HEAD
+          fi
+          test "$(git -C ytshare-protobuf rev-parse HEAD)" = "$PROTOBUF_COMMIT"
+          echo "Protobuf source ready: $PROTOBUF_COMMIT"
+
+      - name: Save YTShare protobuf source
+        if: ${{ inputs.ytshare && steps.ytshare-validate.outputs.valid != 'true' && steps.ytshare-protobuf-cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ytshare-protobuf
+          key: ${{ steps.ytshare-key.outputs.protobuf-key }}
       - name: Clone VolumeBoostYT
         if: ${{ inputs.volboost }}
         run: git clone --quiet --depth=1 https://github.com/VasirakCalgux/VolumeBoostYT.git
@@ -2022,31 +2083,13 @@ jobs:
 
             cd youtube-native-share
 
-            echo "===== Cloning pinned protobuf ====="
-            
+            echo "===== Restoring selected protobuf source ====="
             PROTOBUF_COMMIT="${{ steps.ytshare-key.outputs.protobuf-commit }}"
-            
-            if [[ ! "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]]; then
-              echo "::error::Invalid protobuf commit"
-              exit 1
-            fi
-            
-            git init -q protobuf
-            git -C protobuf remote add origin https://github.com/protocolbuffers/protobuf.git
-            
-            git -C protobuf fetch --quiet --depth=1 origin "$PROTOBUF_COMMIT"
-            
-            git -C protobuf checkout --quiet --detach FETCH_HEAD
-            
-            ACTUAL_COMMIT=$(git -C protobuf rev-parse HEAD)
-            
-            if [ "$ACTUAL_COMMIT" != "$PROTOBUF_COMMIT" ]; then
-              echo "::error::Protobuf commit mismatch"
-              exit 1
-            fi
-            
-            echo "Pinned protobuf commit: $ACTUAL_COMMIT"
-            
+            test -d "${{ github.workspace }}/ytshare-protobuf/.git"
+            test "$(git -C "${{ github.workspace }}/ytshare-protobuf" rev-parse HEAD)" = "$PROTOBUF_COMMIT"
+            rm -rf protobuf
+            cp -a "${{ github.workspace }}/ytshare-protobuf" protobuf
+            echo "Selected protobuf commit: $PROTOBUF_COMMIT"
             make clean package \
               DEBUG=0 \
               FINALPACKAGE=1 \
@@ -2391,6 +2434,30 @@ jobs:
           files: ${{ env.IPA_NAME }}
           draft: true
           
+      - name: Persist YTShare protobuf revision after successful release
+        if: ${{ success() && inputs.ytshare && inputs.ytshare_update_protobuf && steps.build-ytshare.outputs.package-ready == 'true' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROTOBUF_COMMIT: ${{ steps.ytshare-key.outputs.protobuf-commit }}
+        run: |
+          set -euo pipefail
+          [[ "$PROTOBUF_COMMIT" =~ ^[0-9a-f]{40}$ ]] || exit 1
+          FILE='.github/cache-versions/ytshare-protobuf.txt'
+          CURRENT=$(gh api "repos/${GITHUB_REPOSITORY}/contents/${FILE}?ref=${GITHUB_REF_NAME}")
+          CURRENT_SHA=$(printf '%s' "$CURRENT" | jq -r '.sha')
+          CURRENT_COMMIT=$(printf '%s' "$CURRENT" | jq -r '.content' | base64 -d | tr -d '\r\n')
+          if [[ "$CURRENT_COMMIT" == "$PROTOBUF_COMMIT" ]]; then
+            echo 'Protobuf revision already persisted.'
+            exit 0
+          fi
+          ENCODED=$(printf '%s\n' "$PROTOBUF_COMMIT" | base64 -w0)
+          jq -n --arg message 'Update YTShare protobuf revision' \
+            --arg content "$ENCODED" --arg sha "$CURRENT_SHA" --arg branch "$GITHUB_REF_NAME" \
+            '{message:$message,content:$content,sha:$sha,branch:$branch}' > /tmp/ytshare-protobuf-update.json
+          gh api --method PUT "repos/${GITHUB_REPOSITORY}/contents/${FILE}" --input /tmp/ytshare-protobuf-update.json
+          echo "Persisted protobuf revision: $PROTOBUF_COMMIT"
+
       - name: Finalize invalid cache report
         if: ${{ always() }}
         shell: bash
@@ -2464,6 +2531,7 @@ jobs:
           CACHE_13: ${{ steps.youquality-cache.outcome == 'skipped' && 'SKIPPED' || (steps.youquality-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.youquality-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
           CACHE_14: ${{ steps.minimalnav-cache.outcome == 'skipped' && 'SKIPPED' || (steps.minimalnav-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.minimalnav-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
           CACHE_15: ${{ steps.iosgridview-cache.outcome == 'skipped' && 'SKIPPED' || (steps.iosgridview-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.iosgridview-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
+          CACHE_PROTOBUF: ${{ steps.ytshare-protobuf-cache.outcome == 'skipped' && 'SKIPPED' || (steps.ytshare-protobuf-cache.outcome != 'success' && 'UNAVAILABLE' || (steps.ytshare-protobuf-cache.outputs.cache-hit == 'true' && 'HIT' || 'MISS')) }}
         run: |
           set -euo pipefail
           now=$(date +%s)
