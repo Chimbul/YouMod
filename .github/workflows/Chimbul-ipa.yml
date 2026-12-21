@@ -2580,3 +2580,101 @@ jobs:
           PY
             fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Persist last successful build for cache maintenance
+        if: ${{ success() }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          FILE=".github/cache-versions/last-successful-build.json"
+          CURRENT_SHA=""
+
+          echo "===== Recording latest successful build ====="
+
+          # Check whether the tracking file already exists.
+          if CURRENT=$(gh api \
+            "repos/${GITHUB_REPOSITORY}/contents/${FILE}?ref=${GITHUB_REF_NAME}" \
+            2>/dev/null); then
+
+            CURRENT_SHA=$(printf '%s' "$CURRENT" | jq -r '.sha')
+
+            PREVIOUS=$(printf '%s' "$CURRENT" \
+              | jq -r '.content' \
+              | base64 -d)
+
+            PREV_ID=$(printf '%s' "$PREVIOUS" \
+              | jq -r '.run_id // 0')
+
+            # Do not overwrite a newer build record.
+            if [[ "$PREV_ID" =~ ^[0-9]+$ ]] && \
+               (( 10#$PREV_ID > 10#$GITHUB_RUN_ID )); then
+              echo "A newer build is already recorded."
+              exit 0
+            fi
+          fi
+
+          # Create the new build record.
+          CONTENT=$(jq -nc \
+            --argjson run_id "$GITHUB_RUN_ID" \
+            --argjson attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg branch "$GITHUB_REF_NAME" \
+            --arg workflow "$GITHUB_WORKFLOW" \
+            --arg utc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            '{
+              run_id: $run_id,
+              run_attempt: $attempt,
+              branch: $branch,
+              workflow: $workflow,
+              updated_at: $utc
+            }')
+
+          ENCODED=$(printf '%s\n' "$CONTENT" | base64 -w0)
+
+          # Prepare GitHub API request.
+          if [[ -n "$CURRENT_SHA" ]]; then
+            jq -n \
+              --arg message "Update latest successful YouMod build" \
+              --arg content "$ENCODED" \
+              --arg sha "$CURRENT_SHA" \
+              --arg branch "$GITHUB_REF_NAME" \
+              '{
+                message: $message,
+                content: $content,
+                sha: $sha,
+                branch: $branch
+              }' > /tmp/build-marker.json
+          else
+            jq -n \
+              --arg message "Initialize latest successful YouMod build" \
+              --arg content "$ENCODED" \
+              --arg branch "$GITHUB_REF_NAME" \
+              '{
+                message: $message,
+                content: $content,
+                branch: $branch
+              }' > /tmp/build-marker.json
+          fi
+
+          # Save the record to the workflow branch.
+          gh api --method PUT \
+            "repos/${GITHUB_REPOSITORY}/contents/${FILE}" \
+            --input /tmp/build-marker.json \
+            >/dev/null
+
+          echo "===== Build record saved ====="
+          echo "Run ID: $GITHUB_RUN_ID"
+          echo "Attempt: $GITHUB_RUN_ATTEMPT"
+          echo "Branch: $GITHUB_REF_NAME"
+          echo "File: $FILE"
+
+          {
+            echo ""
+            echo "### Cache Maintenance Tracking"
+            echo "- Latest build run ID: $GITHUB_RUN_ID"
+            echo "- Build attempt: $GITHUB_RUN_ATTEMPT"
+            echo "- Branch: $GITHUB_REF_NAME"
+            echo "- Build record saved successfully."
+          } >> "$GITHUB_STEP_SUMMARY"
