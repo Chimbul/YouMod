@@ -251,25 +251,27 @@ jobs:
       - name: Fix Theos od broken pipe issue
         run: sed -i 's/od -c "$i" | head/od -c "$i" 2>\/dev\/null | head/g' "$THEOS/bin/convert_xml_plist.sh"
 
-      - name: Resolve cyan source revision
-        id: cyan-revision
+      - name: Resolve Celadon source revision
+        id: celadon-revision
         shell: bash
         run: |
           set -euo pipefail
-          REV=$(git ls-remote https://github.com/asdfzxcvbn/pyzule-rw.git refs/heads/main | awk '{print $1}')
+          REV=$(git ls-remote https://github.com/ZomkaDEV/celadon.git refs/heads/main | awk '{print $1}')
           test -n "$REV"
           echo "rev=$REV" >> "$GITHUB_OUTPUT"
 
-      - name: Cache cyan pip downloads
+      - name: Cache Celadon pip downloads
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
-          key: cyan-pip-v1-${{ runner.os }}-${{ steps.cyan-revision.outputs.rev }}
+          key: celadon-pip-v1-${{ runner.os }}-${{ steps.celadon-revision.outputs.rev }}
 
-      - name: Install cyan
+      - name: Install Celadon
         run: |
-          pipx install "https://github.com/asdfzxcvbn/pyzule-rw/archive/${{ steps.cyan-revision.outputs.rev }}.zip"
-          pipx inject cyan Pillow
+          pipx install "https://github.com/ZomkaDEV/celadon/archive/refs/heads/${{ steps.celadon-revision.outputs.rev }}.zip"
+          pipx inject celadon Pillow
+          command -v celadon
+          celadon --help
 
       - name: Checkout YouMod
         uses: actions/checkout@v7
@@ -2405,7 +2407,7 @@ jobs:
           if [ -f custom_icon.png ]; then
             icon_arg="-k custom_icon.png"
           fi
-          cyan -i youtube.ipa -o "${{ env.IPA_NAME }}" -uwef *.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }} $icon_arg
+          celadon -i youtube.ipa -o "${{ env.IPA_NAME }}" -uwef *.deb -n "${{ inputs.display_name }}" -b ${{ inputs.bundle_id }} $icon_arg
 
       - name: Create stage IPA
         run: |
@@ -2413,7 +2415,7 @@ jobs:
             "${{ env.IPA_NAME }}" \
             stage.ipa
 
-      # The load commands injected by cyan (one per dylib) can exceed the padding of
+      # The load commands injected by Celadon (one per dylib) can exceed the padding of
       # YouTube's Mach-O header (code starts at 0x4000) and overwrite its code -> SIGILL at launch.
       # We measure the room left; if it is negative, we replace all injected dylibs with
       # a single one (TweakLoader.dylib) that loads them at startup, and we restore the overwritten code.
