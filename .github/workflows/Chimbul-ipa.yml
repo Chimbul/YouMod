@@ -268,7 +268,7 @@ jobs:
 
       - name: Install Celadon
         run: |
-          pipx install "https://github.com/ZomkaDEV/celadon/archive/refs/heads/${{ steps.celadon-revision.outputs.rev }}.zip"
+          pipx install "https://github.com/ZomkaDEV/celadon/archive/${{ steps.celadon-revision.outputs.rev }}.zip"
           pipx inject celadon Pillow
           command -v celadon
           celadon --help
